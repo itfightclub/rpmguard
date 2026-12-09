@@ -1,0 +1,8 @@
+# Store and check out text files with LF line endings on every platform
+# (Windows host, WSL, dev container), so diffs show real changes only.
+* text=auto eol=lf
+
+# Compressed metadata fixtures are binary; never convert them.
+*.gz  binary
+*.xz  binary
+*.zst binary
