@@ -57,10 +57,13 @@ golangci-lint v2.16.0.
   EPEL) or `example.com`. No employer code, internal hostnames, configs or names, anywhere.
 - **No network in unit tests.** Use `httptest` (and `internal/testrepo` once it exists, M2-M4). Real mirrors only in the opt-in
   `integration` build tag, with `-limit` to stay polite.
-- **Never push, tag or publish a release** without the user's explicit go-ahead. Enforced for Claude by deny rules
-  in `.claude/settings.json` and by `.claude/hooks/block-push-tag.sh`, which also catches `git -C . push`,
-  `git -c k=v push`, `/usr/bin/git tag` and chains. It errs on the safe side: even `git tag -l` is blocked. The hooks
-  only apply to Claude's commands; the author pushes from their own terminal.
+- **Never push, tag or publish a release** without the user's explicit go-ahead. Enforced for Claude by `ask`
+  rules in `.claude/settings.json` and by `.claude/hooks/ask-before-push-tag.sh`, which also catches `git -C . push`,
+  `git -c k=v push`, `/usr/bin/git tag` and chains: each one shows the author an approval prompt with the exact
+  command. It errs on the safe side (even `git tag -l`, or a command merely containing the text, asks). `gh release`
+  is denied outright. PreToolUse hooks use `onFailure: block`, so a missing or broken hook blocks instead of letting
+  the command through. Don't put the literal words "git push"/"git tag" in a command (e.g. a commit message) unless
+  you mean to ask; use `git commit -F <file>`.
 - Don't rewrite or delete the author's work without asking; say why a change is needed.
 
 ## Architecture
@@ -127,4 +130,4 @@ or `.xml.zst` in real repos) -> open/fetch it, verify its checksum while streami
   but there is no changelog config yet. No `gh` or credentials in the container, by the author's choice.
 - `.gitattributes` forces LF; the host is Windows, so don't reintroduce CRLF.
 - Claude Code hooks (`.claude/hooks/`): Go files are formatted after each edit; `go vet` runs before `git commit`
-  and blocks it on failure; any `git push` / `git tag` is blocked.
+  and blocks it on failure; any `git push` / `git tag` asks the author first.

@@ -19,9 +19,11 @@
       "Bash(git ls-files *)",
       "Bash(git branch --show-current)"
     ],
-    "deny": [
+    "ask": [
       "Bash(git push *)",
-      "Bash(git tag *)",
+      "Bash(git tag *)"
+    ],
+    "deny": [
       "Bash(gh release *)",
       "Read(./.env)",
       "Read(./.env.*)"
@@ -47,14 +49,16 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/block-push-tag.sh\"",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/ask-before-push-tag.sh\"",
             "timeout": 10,
-            "statusMessage": "Checking for git push/tag"
+            "onFailure": "block",
+            "statusMessage": "Checking for git push/tag (asks the author)"
           },
           {
             "type": "command",
             "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/vet-before-commit.sh\"",
             "timeout": 180,
+            "onFailure": "block",
             "statusMessage": "go vet before commit"
           }
         ]
