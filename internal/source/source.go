@@ -108,12 +108,15 @@ func newURL(repo string, u *url.URL, opt Options) (Source, error) {
 	}
 }
 
-// parseHref checks that href is a plain relative path inside the repository
+// ParseHref checks that href is a plain relative path inside the repository
 // and returns it parsed. It refuses absolute URLs, "//host" references,
 // absolute paths, any ".." segment (even percent-encoded), double
-// percent-encoding, backslashes, queries and fragments. Both sources call it before touching
-// the disk or the network.
-func parseHref(href string) (*url.URL, error) {
+// percent-encoding, backslashes, queries and fragments.
+//
+// Every href taken from metadata goes through it before it reaches the disk
+// or the network: in the sources here and in the package checkers
+// (internal/check), so they can't disagree about which paths are valid.
+func ParseHref(href string) (*url.URL, error) {
 	bad := func(why string) error { return fmt.Errorf("%w: href %q %s", ErrUnsafePath, href, why) }
 	if href == "" {
 		return nil, bad("is empty")

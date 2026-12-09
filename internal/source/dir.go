@@ -15,7 +15,7 @@ type DirSource struct {
 	Root string
 }
 
-// Open opens href under Root. The href is checked first (see parseHref),
+// Open opens href under Root. The href is checked first (see ParseHref),
 // then everything goes through an os.Root, so a symlink inside the
 // repository cannot lead outside it either.
 //
@@ -27,7 +27,7 @@ func (d DirSource) Open(ctx context.Context, href string) (io.ReadCloser, error)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	u, err := parseHref(href)
+	u, err := ParseHref(href)
 	if err != nil {
 		return nil, err
 	}

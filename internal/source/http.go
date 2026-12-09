@@ -37,7 +37,7 @@ func (h *HTTPSource) Open(ctx context.Context, href string) (io.ReadCloser, erro
 	case h.MaxBytes <= 0:
 		return nil, fmt.Errorf("http source: size limit must be > 0, got %d", h.MaxBytes)
 	}
-	u, err := parseHref(href)
+	u, err := ParseHref(href)
 	if err != nil {
 		return nil, err
 	}
