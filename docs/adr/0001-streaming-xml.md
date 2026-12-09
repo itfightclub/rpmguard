@@ -22,6 +22,11 @@ callback, and move on. Nothing accumulates. `xml:base` on `<location>` is decode
 - The callback style is less convenient than a slice. Adapting it to an iterator or a channel is the caller's job
   (see ADR 0003).
 - No dependencies.
+- Memory is bounded per package, not per byte: `encoding/xml` buffers one text node whole, so a single huge
+  element (even one rpmguard ignores, like `<description>`) is held in memory. Real metadata doesn't do this, and
+  the metadata checksum (M2) means rpmguard only fully trusts files that match repomd.xml.
+- The parser is strict: a missing root, a wrong namespace, a repeated element or a missing name/arch/version is an
+  error, never a silently shorter or merged result.
 
 ## Alternatives considered
 
