@@ -6,16 +6,16 @@ See [README.md](README.md) for the user-facing design, [docs/PLAN.md](docs/PLAN.
 milestones, and [docs/adr/](docs/adr/) for decisions. The project is also a public record of AI-assisted development:
 [docs/AI-WORKFLOW.md](docs/AI-WORKFLOW.md) logs each milestone honestly, mistakes included.
 
-## Status: partly implemented (M0-M3 done; M4 next: HTTPChecker, worker pool, rate limits)
+## Status: partly implemented (M0-M3 done; M4 written, review pending; M5 next: reports, exit codes, CLI)
 
 Working and tested: `repo.ReadRepomd` / `Repomd.Primary`; `repo.ReadPackages` (streams `<package>` entries into
 `repo.Package` with name, EVR, arch, path, `xml:base`, size (-1 if unknown) and optional checksum);
 `repo.Spool` (temp file, exact size + checksum), `repo.NewVerifyingReader`, `repo.Decompress` (gz/xz/zst, output
-and decoder-window caps); `source.New`, `DirSource`, `HTTPSource`; `check.LocalChecker` and the `check.Status` /
-`check.Result` types. Nothing wires them together yet. Still stubs:
+and decoder-window caps); `source.New`, `DirSource`, `HTTPSource`; `check.LocalChecker`, `check.HTTPChecker`
+(HEAD, per-host rate limit, 429/503 backoff, one retry, circuit breaker), `check.Run` (bounded worker pool) and
+the `check.Status` / `check.Result` types. Nothing wires them together into the CLI yet. Still stubs:
 
 - `cmd/rpmguard/main.go` declares the `-repo` and `-format` flags, then prints `rpmguard: not implemented` and exits 2.
-- `HTTPChecker.Check` returns `Result{Package: pkg}`, whose zero `Status` is `Unchecked` (never OK).
 - `internal/report/{text,json}.go` contain only `package report`.
 
 The comments in the stubs are the author's TODO notes and describe the intended design. Read them before
@@ -58,7 +58,8 @@ golangci-lint v2.16.0.
 
 - **Public sources only.** Fixtures, examples and tests use public distros and mirrors (AlmaLinux, Rocky, Fedora,
   EPEL) or `example.com`. No employer code, internal hostnames, configs or names, anywhere.
-- **No network in unit tests.** Use `httptest` (and `internal/testrepo` once it exists, M2-M4). Real mirrors only in the opt-in
+- **No network in unit tests.** Use `httptest` via `internal/testrepo` (fake package server with
+  per-path faults and a request log). Real mirrors only in the opt-in
   `integration` build tag, with `-limit` to stay polite.
 - **Never push, tag or publish a release** without the user's explicit go-ahead. Enforced for Claude by `ask`
   rules in `.claude/settings.json` and by `.claude/hooks/ask-before-push-tag.sh`, which also catches `git -C . push`,
@@ -79,11 +80,12 @@ golangci-lint v2.16.0.
 cmd/rpmguard      main: parse flags, pick a checker (URL vs directory), run, print. No parsing logic here.
 internal/repo     repomd.xml; Spool (verify size + checksum into a temp file); Decompress; ReadPackages (visit callback)
 internal/source   open metadata files: DirSource (os.OpenInRoot) or HTTPSource (GET, raw bytes); New picks one
-internal/check    Checker.Check(ctx, repo.Package) Result; Status; HTTPChecker (HEAD) and LocalChecker (os.Root stat)
+internal/check    Checker.Check(ctx, repo.Package) Result; Status; HTTPChecker (HEAD) and LocalChecker (os.Root stat);
+                  limit.go (per-host token bucket, backoff, breaker; fake clock in tests); Run (worker pool)
+internal/testrepo test-only fake repository server (httptest), faults per path
 internal/report   text and JSON output
 ```
 
-Planned addition (docs/PLAN.md): `internal/testrepo` (test-only fake repositories served by `httptest`).
 Every href from metadata goes through `source`'s check (relative, stays inside the root) before any file or
 request; 404/410 and `fs.ErrNotExist` wrap `source.ErrNotFound`, anything else is "could not fetch".
 

@@ -42,6 +42,21 @@ Behaviour:
 - **Multi-repo config (later):** limits can be set per repo, under a global budget. Repos on the same host share
   that host's limiter, so splitting one mirror into many entries doesn't multiply the load.
 
+## As built (M4)
+
+- Token bucket per `host:port`, burst 3. `Rate` 0 in code means the default; the CLI will reject `0` from users.
+- 429: pause the host for `Retry-After` (seconds or HTTP date; 5 s if missing or unreadable; capped at 60 s),
+  halve its rate (never below 0.1/s), and report the package as `Error` without retrying it. 503 with
+  `Retry-After`: the same pause and halving, then the one retry.
+- Other 5xx and timeouts: one retry after 1 s times a jitter in [0.5, 1.5).
+- Recovery: each definite answer (any status but 429 and 5xx) raises a throttled rate by 1/50 of the configured
+  rate, so about 50 successes get it back from half.
+- Circuit breaker: every failed attempt counts (so a retried package counts twice); a definite answer resets the
+  count. A stopped host also refuses redirects to it.
+- Redirects: any http(s) host, at most 5 hops, each hop waiting for its target host's token (author's decision).
+- Cancellation is never retried and never counts as a failure.
+- The ceiling of 32 workers and `-allow-high-concurrency` are CLI flags, so they arrive with the CLI in M5.
+
 ## Consequences
 
 - Gentle by default: at 10 requests/second, AlmaLinux 9 BaseOS (~1,700 packages) takes about 3 minutes and EPEL 9
