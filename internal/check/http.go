@@ -5,9 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
+	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"sync"
+	"time"
 
 	"github.com/itfightclub/rpmguard/internal/repo"
 	"github.com/itfightclub/rpmguard/internal/source"
@@ -27,7 +31,8 @@ type HTTPChecker struct {
 	// DefaultRate; math.Inf(1) turns the limit off; negative is an error.
 	Rate float64
 
-	clock clock // nil means real time; tests use a fake
+	clock  clock          // nil means real time; tests use a fake
+	jitter func() float64 // backoff multiplier; nil means random in [0.5, 1.5)
 
 	once    sync.Once
 	hosts   *hosts
@@ -80,48 +85,147 @@ func (c *HTTPChecker) Check(ctx context.Context, pkg repo.Package) Result {
 		return fail(err)
 	}
 
+	for attempt := 0; ; attempt++ {
+		resp, err := c.head(ctx, target) //nolint:bodyclose // head closes the body before returning
+		if ctx.Err() != nil {
+			// Cancelled (Ctrl-C, or the run ended): not the host's fault, no retry.
+			return fail(fmt.Errorf("HEAD %s: %w", target, context.Cause(ctx)))
+		}
+		var retry time.Duration // how long to wait before the one retry; -1 for none
+		if err != nil {
+			if errors.Is(err, ErrHostStopped) {
+				return fail(err)
+			}
+			c.hosts.bucket(errorHost(err, target)).failure()
+			if !isTimeout(err) || attempt > 0 {
+				return fail(err)
+			}
+			retry = c.backoff()
+		} else {
+			b := c.hosts.bucket(resp.Request.URL.Host) // the host that answered, after redirects
+			code := resp.StatusCode
+			switch {
+			case code == http.StatusTooManyRequests:
+				pause, _ := c.retryAfter(resp)
+				b.throttle(c.clock.Now(), pause)
+				return fail(statusError(resp))
+			case code >= 500:
+				b.failure()
+				if attempt > 0 {
+					return fail(statusError(resp))
+				}
+				retry = c.backoff()
+				if pause, ok := c.retryAfter(resp); ok && code == http.StatusServiceUnavailable {
+					b.throttle(c.clock.Now(), pause)
+					retry = 0 // the host's pause is the wait
+				}
+			default:
+				b.success()
+				return c.classify(res, resp)
+			}
+		}
+		if err := c.clock.Sleep(ctx, retry); err != nil {
+			return fail(fmt.Errorf("HEAD %s: waiting to retry: %w", target, err))
+		}
+	}
+}
+
+// head sends one HEAD request for target, after waiting for the host's
+// token, and closes the (empty) body.
+func (c *HTTPChecker) head(ctx context.Context, target *url.URL) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodHead, target.String(), nil)
 	if err != nil {
-		return fail(err)
+		return nil, err
 	}
 	if c.UserAgent != "" {
 		req.Header.Set("User-Agent", c.UserAgent)
 	}
 	req.Header.Set("Accept-Encoding", "identity")
-
 	if err := c.hosts.bucket(target.Host).wait(ctx, c.clock); err != nil {
-		return fail(fmt.Errorf("waiting to send HEAD %s: %w", target, err))
+		return nil, fmt.Errorf("HEAD %s: %w", target, err)
 	}
 	client := *c.Client // copy: don't change the caller's client
 	client.CheckRedirect = c.checkRedirect
 	resp, err := client.Do(req) // the error names the method and URL
 	if err != nil {
-		return fail(err)
+		return nil, err
 	}
 	// A HEAD response has no body, but closing it (after draining any stray
 	// bytes) lets the connection be reused.
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
 	_ = resp.Body.Close()
+	return resp, nil
+}
 
+// classify turns a definite answer (anything but 429 and 5xx) into a Result.
+func (c *HTTPChecker) classify(res Result, resp *http.Response) Result {
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusNotFound, http.StatusGone:
 		res.Status = Missing
 		return res
 	default:
-		return fail(fmt.Errorf("HEAD %s: unexpected status %s", resp.Request.URL, resp.Status))
+		res.Status, res.Err = Error, statusError(resp)
+		return res
 	}
-
 	res.Size = resp.ContentLength // -1 if the server sent none
 	switch {
-	case res.Size < 0 || pkg.Size < 0:
+	case res.Size < 0 || res.Package.Size < 0:
 		res.Status = SizeUnknown
-	case res.Size != pkg.Size:
+	case res.Size != res.Package.Size:
 		res.Status = SizeMismatch
 	default:
 		res.Status = OK
 	}
 	return res
+}
+
+func statusError(resp *http.Response) error {
+	return fmt.Errorf("HEAD %s: unexpected status %s", resp.Request.URL, resp.Status)
+}
+
+// retryAfter reads Retry-After (seconds or an HTTP date), capped at
+// maxPause. ok is false if it is missing or unreadable; the pause is then
+// defaultPause.
+func (c *HTTPChecker) retryAfter(resp *http.Response) (pause time.Duration, ok bool) {
+	v := resp.Header.Get("Retry-After")
+	if secs, err := strconv.Atoi(v); err == nil && secs >= 0 {
+		pause, ok = time.Duration(secs)*time.Second, true
+	} else if t, err := http.ParseTime(v); err == nil {
+		pause, ok = max(0, t.Sub(c.clock.Now())), true
+	} else {
+		return defaultPause, false
+	}
+	return min(pause, maxPause), ok
+}
+
+// backoff is the wait before the one retry: retryBackoff times a jitter in
+// [0.5, 1.5), so workers that failed together don't retry together.
+func (c *HTTPChecker) backoff() time.Duration {
+	j := 0.5 + rand.Float64() //nolint:gosec // jitter, not security
+	if c.jitter != nil {
+		j = c.jitter()
+	}
+	return time.Duration(float64(retryBackoff) * j)
+}
+
+// isTimeout reports a timeout from the client or the network (not a
+// cancelled context, which Check handles first).
+func isTimeout(err error) bool {
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
+}
+
+// errorHost is the host a transport error came from: the URL in the
+// *url.Error (which may be a redirect target), else target's host.
+func errorHost(err error, target *url.URL) string {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		if u, perr := url.Parse(ue.URL); perr == nil && u.Host != "" {
+			return u.Host
+		}
+	}
+	return target.Host
 }
 
 // target is the URL to check: pkg.Path under xml:base if set, else BaseURL.

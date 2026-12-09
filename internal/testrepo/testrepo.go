@@ -156,3 +156,25 @@ func Encoded(size, gzipSize int64) http.HandlerFunc {
 		File(size)(w, req)
 	}
 }
+
+// StatusHeader answers with code and one extra header, e.g. Retry-After.
+func StatusHeader(code int, key, value string) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set(key, value)
+		w.WriteHeader(code)
+	}
+}
+
+// Sequence answers the n-th request with hs[n]; once they run out, the last
+// one answers every further request.
+func Sequence(hs ...http.HandlerFunc) http.HandlerFunc {
+	var mu sync.Mutex
+	n := 0
+	return func(w http.ResponseWriter, req *http.Request) {
+		mu.Lock()
+		h := hs[min(n, len(hs)-1)]
+		n++
+		mu.Unlock()
+		h(w, req)
+	}
+}

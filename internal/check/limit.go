@@ -2,6 +2,7 @@ package check
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -33,34 +34,67 @@ func (realClock) Sleep(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// bucket is a token bucket: up to burst tokens, refilled at rate per second.
-// Standard library only (ADR 0003).
+// Politeness settings (ADR 0003).
+const (
+	maxFailures  = 20               // consecutive failures before a host is stopped
+	minRate      = 0.1              // a throttled host never drops below this (requests/second)
+	recoverSteps = 50               // successes to climb back from half the rate
+	defaultPause = 5 * time.Second  // 429 without a usable Retry-After
+	maxPause     = 60 * time.Second // Retry-After is capped at this
+	retryBackoff = time.Second      // base wait before the one retry, times jitter
+)
+
+// ErrHostStopped means rpmguard stopped sending requests to a host after
+// maxFailures consecutive failures. The package could not be checked.
+var ErrHostStopped = errors.New("host stopped responding")
+
+// bucket is one host's state: a token bucket (up to burst tokens, refilled
+// at rate per second; standard library only), a pause set by Retry-After,
+// and a count of consecutive failures for the circuit breaker.
 type bucket struct {
-	mu     sync.Mutex
-	rate   float64 // tokens per second; +Inf means no limit
-	tokens float64
-	last   time.Time // when tokens was last brought up to date
+	mu          sync.Mutex
+	configured  float64 // the rate asked for; +Inf means no limit
+	rate        float64 // current rate: lower after a 429, recovering
+	tokens      float64
+	last        time.Time // when tokens was last brought up to date
+	pausedUntil time.Time
+	fails       int
+	stopped     bool
 }
 
-// wait takes one token, sleeping until one is available or ctx ends.
+// wait takes one token, sleeping until one is available, the host's pause
+// is over, or ctx ends. It fails with ErrHostStopped once the host is stopped.
 func (b *bucket) wait(ctx context.Context, clk clock) error {
-	if math.IsInf(b.rate, 1) {
-		return ctx.Err()
-	}
 	for {
 		b.mu.Lock()
-		now := clk.Now()
-		if b.last.IsZero() {
-			b.tokens, b.last = burst, now
-		}
-		b.tokens = math.Min(burst, b.tokens+now.Sub(b.last).Seconds()*b.rate)
-		b.last = now
-		if b.tokens >= 1 {
-			b.tokens--
+		if b.stopped {
 			b.mu.Unlock()
-			return nil
+			return fmt.Errorf("%w after %d consecutive failures", ErrHostStopped, maxFailures)
 		}
-		need := time.Duration((1 - b.tokens) / b.rate * float64(time.Second))
+		now := clk.Now()
+		var need time.Duration
+		switch {
+		case now.Before(b.pausedUntil):
+			need = b.pausedUntil.Sub(now)
+		case math.IsInf(b.rate, 1):
+			b.mu.Unlock()
+			return ctx.Err()
+		default:
+			if b.last.IsZero() {
+				b.tokens, b.last = burst, now
+			}
+			b.tokens = math.Min(burst, b.tokens+now.Sub(b.last).Seconds()*b.rate)
+			b.last = now
+			// Compare with a little slack and round the wait up: with rates
+			// like 2.7/s, float rounding can leave 0.9999999 tokens and a
+			// wait that truncates to 0 ns, and the loop would spin forever.
+			if b.tokens >= 1-1e-9 {
+				b.tokens = math.Max(0, b.tokens-1)
+				b.mu.Unlock()
+				return nil
+			}
+			need = time.Duration(math.Ceil((1 - b.tokens) / b.rate * float64(time.Second)))
+		}
 		b.mu.Unlock()
 		// Sleep outside the lock, then try again: another worker may have
 		// taken the token in the meantime.
@@ -68,6 +102,46 @@ func (b *bucket) wait(ctx context.Context, clk clock) error {
 			return err
 		}
 	}
+}
+
+// throttle pauses the host until now+pause and halves its rate.
+func (b *bucket) throttle(now time.Time, pause time.Duration) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if until := now.Add(pause); until.After(b.pausedUntil) {
+		b.pausedUntil = until
+	}
+	if !math.IsInf(b.rate, 1) {
+		b.rate = math.Max(math.Min(minRate, b.configured), b.rate/2)
+	}
+}
+
+// success records a definite answer: the failure count resets and a
+// throttled rate climbs back by one step.
+func (b *bucket) success() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.fails = 0
+	if b.rate < b.configured {
+		b.rate = math.Min(b.configured, b.rate+b.configured/recoverSteps)
+	}
+}
+
+// failure records a timeout, connection error or 5xx; after maxFailures in
+// a row the host is stopped.
+func (b *bucket) failure() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.fails++
+	if b.fails >= maxFailures {
+		b.stopped = true
+	}
+}
+
+func (b *bucket) currentRate() float64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.rate
 }
 
 // hosts holds one bucket per host ("host:port", lower case).
@@ -83,7 +157,7 @@ func (h *hosts) bucket(host string) *bucket {
 	defer h.mu.Unlock()
 	b, ok := h.m[host]
 	if !ok {
-		b = &bucket{rate: h.rate}
+		b = &bucket{configured: h.rate, rate: h.rate}
 		h.m[host] = b
 	}
 	return b

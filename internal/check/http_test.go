@@ -21,7 +21,12 @@ func newHTTPChecker(t *testing.T, base *url.URL) *HTTPChecker {
 	t.Helper()
 	// Unlimited, so these tests check classification only; limit_test.go
 	// covers the rate limit with a fake clock.
-	return &HTTPChecker{BaseURL: base, Client: &http.Client{Timeout: 2 * time.Second}, UserAgent: testUA, Rate: math.Inf(1)}
+	// No backoff either, so a retried 5xx doesn't really wait (backoff_test.go
+	// covers retries with a fake clock).
+	return &HTTPChecker{
+		BaseURL: base, Client: &http.Client{Timeout: 2 * time.Second}, UserAgent: testUA,
+		Rate: math.Inf(1), jitter: func() float64 { return 0 },
+	}
 }
 
 func TestHTTPOK(t *testing.T) {

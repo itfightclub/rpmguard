@@ -1,0 +1,258 @@
+package check
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/itfightclub/rpmguard/internal/testrepo"
+)
+
+// politeChecker has a fake clock and no jitter, so waits are exact.
+func politeChecker(t *testing.T, tr *testrepo.Repo) (*HTTPChecker, *fakeClock) {
+	t.Helper()
+	c, clk := limitedChecker(t, tr, 10)
+	c.jitter = func() float64 { return 1 }
+	return c, clk
+}
+
+func requests(tr *testrepo.Repo) int { return len(tr.Requests()) }
+
+func TestTooManyRequests(t *testing.T) {
+	tr := testrepo.New(t)
+	tr.AddFile("next.rpm", 100)
+	tr.Handle(bashPath, testrepo.StatusHeader(http.StatusTooManyRequests, "Retry-After", "7"))
+	c, clk := politeChecker(t, tr)
+
+	r := check(t, c, pkg(bashPath, 100))
+	if r.Status != Error {
+		t.Errorf("Status = %v, want %v: a 429 is never Missing", r.Status, Error)
+	}
+	if n := requests(tr); n != 1 {
+		t.Errorf("server saw %d requests, want 1: a 429 is not retried", n)
+	}
+	if got := clk.Slept(); got != 0 {
+		t.Fatalf("waited %v before the next request, want 0", got)
+	}
+	if got := c.hosts.bucket(tr.URL.Host).currentRate(); got != 5 {
+		t.Errorf("rate after 429 = %v, want 5 (halved)", got)
+	}
+	// The whole host pauses for Retry-After.
+	if r := check(t, c, pkg("next.rpm", 100)); r.Status != OK {
+		t.Fatalf("next: Status = %v, want %v (Err %v)", r.Status, OK, r.Err)
+	}
+	if got := clk.Slept(); !near(got, 7*time.Second) {
+		t.Errorf("waited %v, want 7s (Retry-After)", got)
+	}
+}
+
+func TestRetryAfterForms(t *testing.T) {
+	now := newFakeClock().Now()
+	for value, want := range map[string]time.Duration{
+		"":        5 * time.Second,  // none: default pause
+		"0":       0,                // "now"
+		"3600":    60 * time.Second, // capped
+		"garbage": 5 * time.Second,
+		now.Add(20 * time.Second).Format(http.TimeFormat): 20 * time.Second, // HTTP date
+		now.Add(-time.Hour).Format(http.TimeFormat):       0,                // in the past
+	} {
+		tr := testrepo.New(t)
+		tr.AddFile("next.rpm", 100)
+		h := testrepo.Status(http.StatusTooManyRequests)
+		if value != "" {
+			h = testrepo.StatusHeader(http.StatusTooManyRequests, "Retry-After", value)
+		}
+		tr.Handle(bashPath, h)
+		c, clk := politeChecker(t, tr)
+		check(t, c, pkg(bashPath, 100))
+		check(t, c, pkg("next.rpm", 100))
+		if got := clk.Slept(); !near(got, want) {
+			t.Errorf("Retry-After %q: paused %v, want %v", value, got, want)
+		}
+	}
+}
+
+// 503 with Retry-After: pause, then the one retry.
+func TestServiceUnavailableRetried(t *testing.T) {
+	tr := testrepo.New(t)
+	tr.Handle(bashPath, testrepo.Sequence(
+		testrepo.StatusHeader(http.StatusServiceUnavailable, "Retry-After", "2"),
+		testrepo.File(100),
+	))
+	c, clk := politeChecker(t, tr)
+	r := check(t, c, pkg(bashPath, 100))
+	if r.Status != OK {
+		t.Errorf("Status = %v, want %v after the retry (Err %v)", r.Status, OK, r.Err)
+	}
+	if n := requests(tr); n != 2 {
+		t.Errorf("server saw %d requests, want 2", n)
+	}
+	if got := clk.Slept(); !near(got, 2*time.Second) {
+		t.Errorf("waited %v, want 2s", got)
+	}
+}
+
+func TestServerErrorRetriedOnce(t *testing.T) {
+	tr := testrepo.New(t)
+	tr.Handle("flaky.rpm", testrepo.Sequence(testrepo.Status(http.StatusInternalServerError), testrepo.File(100)))
+	tr.Handle("broken.rpm", testrepo.Status(http.StatusBadGateway))
+	c, clk := politeChecker(t, tr)
+
+	if r := check(t, c, pkg("flaky.rpm", 100)); r.Status != OK {
+		t.Errorf("flaky: Status = %v, want %v (Err %v)", r.Status, OK, r.Err)
+	}
+	if got := clk.Slept(); !near(got, time.Second) {
+		t.Errorf("flaky: waited %v, want 1s of backoff", got)
+	}
+	if r := check(t, c, pkg("broken.rpm", 100)); r.Status != Error {
+		t.Errorf("broken: Status = %v, want %v", r.Status, Error)
+	}
+	if n := requests(tr); n != 4 {
+		t.Errorf("server saw %d requests, want 4 (2 per package: one retry only)", n)
+	}
+}
+
+func TestTimeoutRetried(t *testing.T) {
+	tr := testrepo.New(t)
+	tr.Handle(bashPath, testrepo.Sequence(testrepo.Slow(5*time.Second, 100), testrepo.File(100)))
+	c, _ := politeChecker(t, tr)
+	c.Client.Timeout = 50 * time.Millisecond
+	if r := check(t, c, pkg(bashPath, 100)); r.Status != OK {
+		t.Errorf("Status = %v, want %v after the retry (Err %v)", r.Status, OK, r.Err)
+	}
+	if n := requests(tr); n != 2 {
+		t.Errorf("server saw %d requests, want 2", n)
+	}
+}
+
+// Definite answers are never retried.
+func TestNoRetryForDefiniteAnswers(t *testing.T) {
+	for _, code := range []int{http.StatusNotFound, http.StatusGone, http.StatusForbidden, http.StatusUnauthorized} {
+		tr := testrepo.New(t)
+		tr.Handle(bashPath, testrepo.Status(code))
+		c, clk := politeChecker(t, tr)
+		check(t, c, pkg(bashPath, 100))
+		if n := requests(tr); n != 1 || clk.Slept() != 0 {
+			t.Errorf("%d: %d requests and %v of waiting, want 1 and 0", code, n, clk.Slept())
+		}
+	}
+}
+
+func TestCanceledDuringBackoff(t *testing.T) {
+	tr := testrepo.New(t)
+	tr.Handle(bashPath, testrepo.Status(http.StatusInternalServerError))
+	c, _ := politeChecker(t, tr)
+	ctx, cancel := context.WithCancel(context.Background())
+	c.clock = cancelOnSleep{c.clock, cancel}
+	r := c.Check(ctx, pkg(bashPath, 100))
+	if r.Status != Error || !errors.Is(r.Err, context.Canceled) {
+		t.Errorf("Status = %v, Err = %v; want %v wrapping context.Canceled", r.Status, r.Err, Error)
+	}
+	if n := requests(tr); n != 1 {
+		t.Errorf("server saw %d requests, want 1: no retry after cancel", n)
+	}
+}
+
+// cancelOnSleep cancels the context the first time anything sleeps, as if
+// the user pressed Ctrl-C during a backoff.
+type cancelOnSleep struct {
+	clock
+	cancel context.CancelFunc
+}
+
+func (c cancelOnSleep) Sleep(ctx context.Context, d time.Duration) error {
+	c.cancel()
+	return c.clock.Sleep(ctx, d)
+}
+
+// After 20 consecutive failures the host gets no more requests; its
+// packages are Error, other hosts carry on.
+func TestCircuitBreaker(t *testing.T) {
+	bad, good := testrepo.New(t), testrepo.New(t)
+	for i := range 15 {
+		bad.Handle(fmt.Sprintf("p%d.rpm", i), testrepo.Status(http.StatusInternalServerError))
+	}
+	good.AddFile(bashPath, 100)
+	c, _ := politeChecker(t, bad)
+
+	for i := range 10 { // 2 attempts each: 20 failures
+		if r := check(t, c, pkg(fmt.Sprintf("p%d.rpm", i), 100)); r.Status != Error {
+			t.Fatalf("p%d: Status = %v, want %v", i, r.Status, Error)
+		}
+	}
+	if n := requests(bad); n != 20 {
+		t.Fatalf("setup: bad host saw %d requests, want 20", n)
+	}
+	r := check(t, c, pkg("p10.rpm", 100))
+	if r.Status != Error || !errors.Is(r.Err, ErrHostStopped) {
+		t.Errorf("after 20 failures: Status = %v, Err = %v; want %v wrapping ErrHostStopped", r.Status, r.Err, Error)
+	}
+	if n := requests(bad); n != 20 {
+		t.Errorf("bad host saw %d requests, want still 20", n)
+	}
+	other := pkg(bashPath, 100)
+	other.Base = good.URL.String()
+	if r := check(t, c, other); r.Status != OK {
+		t.Errorf("other host: Status = %v, want %v (Err %v)", r.Status, OK, r.Err)
+	}
+	// A redirect to the stopped host isn't followed either.
+	good.Handle("to-bad.rpm", testrepo.Redirect(bad.URL.String()+"p11.rpm"))
+	redirected := pkg("to-bad.rpm", 100)
+	redirected.Base = good.URL.String()
+	if r := check(t, c, redirected); r.Status != Error || !errors.Is(r.Err, ErrHostStopped) {
+		t.Errorf("redirect to stopped host: Status = %v, Err = %v; want ErrHostStopped", r.Status, r.Err)
+	}
+	if n := requests(bad); n != 20 {
+		t.Errorf("bad host saw %d requests, want still 20", n)
+	}
+}
+
+// Only consecutive failures count: one definite answer resets the count.
+func TestCircuitBreakerResets(t *testing.T) {
+	tr := testrepo.New(t)
+	tr.Handle("fail.rpm", testrepo.Status(http.StatusInternalServerError))
+	tr.AddFile("ok.rpm", 100)
+	tr.Handle("gone.rpm", testrepo.Status(http.StatusNotFound))
+	c, _ := politeChecker(t, tr)
+	for round := range 3 {
+		for range 9 { // 18 failures
+			check(t, c, pkg("fail.rpm", 100))
+		}
+		reset := "ok.rpm"
+		if round == 1 {
+			reset = "gone.rpm" // a 404 is a definite answer too
+		}
+		check(t, c, pkg(reset, 100))
+	}
+	if r := check(t, c, pkg("ok.rpm", 100)); r.Status != OK {
+		t.Errorf("Status = %v, want %v: the breaker must not trip on non-consecutive failures (Err %v)", r.Status, OK, r.Err)
+	}
+}
+
+// After a 429 halves the rate, successes bring it back to the configured
+// rate, gradually.
+func TestRateRecovers(t *testing.T) {
+	tr := testrepo.New(t)
+	tr.AddFile("ok.rpm", 100)
+	tr.Handle("busy.rpm", testrepo.StatusHeader(http.StatusTooManyRequests, "Retry-After", "0"))
+	c, _ := politeChecker(t, tr)
+	check(t, c, pkg("busy.rpm", 100))
+	check(t, c, pkg("busy.rpm", 100))
+	b := c.hosts.bucket(tr.URL.Host)
+	if got := b.currentRate(); got != 2.5 {
+		t.Fatalf("rate after two 429s = %v, want 2.5", got)
+	}
+	check(t, c, pkg("ok.rpm", 100))
+	if got := b.currentRate(); got <= 2.5 || got >= 3 {
+		t.Errorf("rate after one success = %v, want a small step up from 2.5", got)
+	}
+	for range 100 {
+		check(t, c, pkg("ok.rpm", 100))
+	}
+	if got := b.currentRate(); got != 10 {
+		t.Errorf("rate after 100 successes = %v, want 10 (and no higher)", got)
+	}
+}
