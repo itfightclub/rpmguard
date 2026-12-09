@@ -110,4 +110,9 @@ happened to each:
   The hook runs before the deny rule, so the deny rule itself wasn't exercised; it is now a backup.
 - The remote is HTTPS, and VS Code's credential helper is forwarded into the container, so the author can push
   from the container terminal. Claude can't.
-- Still unverified: the CI workflow, until the first push.
+- The author pushed from the container terminal (HTTPS with VS Code's forwarded credential helper).
+- First CI run ([48341594789](https://github.com/itfightclub/rpmguard/actions/runs/48341594789)): all four jobs
+  passed (amd64 and arm64 on Go 1.27.5, amd64 on Go 1.26.x, lint), with no warnings. The setup-go cache warning the
+  reviewer predicted didn't happen.
+- *Small AI mistake:* the script Claude used to watch the CI run had a Python quoting error, so the watch reported
+  "failed" even though CI passed. Caught by reading the output instead of trusting the exit status.
