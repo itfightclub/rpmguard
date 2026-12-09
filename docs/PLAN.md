@@ -84,7 +84,7 @@ reject HEAD.
 ### CLI
 
 ```text
-rpmguard -repo <url|dir|file://...> [-format text|json] [-concurrency 8] [-timeout 15s]
+rpmguard -repo <url|dir|file://...> [-format text|json] [-concurrency 3] [-rate 10] [-timeout 15s]
          [-limit 0 (all)] [-quiet]
 ```
 
@@ -128,7 +128,9 @@ internal/testrepo   test-only helper: builds a fake repo in t.TempDir() and serv
 - **`xml:base`:** when a package's `<location xml:base=...>` is set, HTTP resolves the href against it, but only if
   the base is http(s). Local repos report `Error` ("remote base, cannot stat"). (D4)
 - **Safety:** cap repomd at 10 MiB and cap primary at repomd's `<size>` plus some slack. Never follow redirects to a
-  non-http(s) scheme. The User-Agent is `rpmguard/<version>`.
+  non-http(s) scheme. The User-Agent is `rpmguard/<version> (+https://github.com/itfightclub/rpmguard)`.
+- **Responsible load** (ADR 0003, revised): per-host rate limit (10/s), concurrency 3 (dnf's default, ceiling 32),
+  backoff on 429/503, and a per-host circuit breaker.
 
 ## Testable HTTP without the network
 
@@ -176,7 +178,7 @@ shown to you → review subagent → AI-WORKFLOW entry → a small conventional 
 `chore:`, `ci:`, `build:`). Commits are local only; no pushes or tags (see D7 for how commits happen).
 
 **ADRs (`docs/adr/`):** 0001 streaming XML via token loop + `DecodeElement`; 0002 decompression with
-`klauspost/compress/zstd` + `ulikunitz/xz` (D1); 0003 concurrency (bounded worker pool, default 8, `-concurrency`); 0004 result statuses and exit
+`klauspost/compress/zstd` + `ulikunitz/xz` (D1); 0003 responsible load (concurrency 3, per-host rate limit 10/s, backoff, circuit breaker); 0004 result statuses and exit
 codes; 0005 output formats (text for humans; JSON with a `schema_version` for machines).
 
 **CI (`.github/workflows/ci.yml`):** matrix `ubuntu-24.04` + `ubuntu-24.04-arm` (free for public repos, so arm64

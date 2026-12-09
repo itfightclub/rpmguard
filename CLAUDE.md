@@ -93,6 +93,9 @@ or `.xml.zst` in real repos) -> open/fetch it, verify its checksum while streami
 - **No *package* checksum verification in v0.1.** It needs the full file and some metadata omits checksums;
   `Package.Checksum` is optional. *Metadata* checksums are verified (repomd `<checksum>` of the primary file,
   hashed while streaming) because that needs no extra download.
+- **Be gentle with other people's servers** (ADR 0003): per-host rate limit (default 10/s), concurrency 3 (ceiling
+  32 without `-allow-high-concurrency`), honour 429/`Retry-After`, stop calling a host after 20 consecutive
+  failures. Never make a default more aggressive without asking.
 - **Exit codes are an interface:** 0 OK, 1 definite problems, 2 usage/could not start, 3 some packages could not be
   checked (ADR 0004; the README gets the table in M5). Don't change them without asking.
 
