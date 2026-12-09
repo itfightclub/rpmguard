@@ -64,6 +64,10 @@ golangci-lint v2.16.0.
   is denied outright. PreToolUse hooks use `onFailure: block`, so a missing or broken hook blocks instead of letting
   the command through. A commit message that mentions those commands also triggers the prompt; that's fine, the
   author approves it after reading the message.
+- **In auto mode there is no prompt** (tested 2026-12-09: `git tag -l` was refused and the author saw nothing).
+  An `ask` is then simply denied, which keeps the guardrail but means the author can't say yes. The author pushes
+  from the container terminal; if Claude should push, the author switches out of auto mode first. In auto mode,
+  keep the words "git push" and "git tag" out of commit messages, or the commit is refused too.
 - Don't rewrite or delete the author's work without asking; say why a change is needed.
 
 ## Architecture
