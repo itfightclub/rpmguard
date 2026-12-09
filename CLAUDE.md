@@ -74,13 +74,15 @@ golangci-lint v2.16.0.
 
 ```text
 cmd/rpmguard      main: parse flags, pick a checker (URL vs directory), run, print. No parsing logic here.
-internal/repo     repomd.xml -> primary metadata location; stream <package> entries via a visit callback
+internal/repo     repomd.xml; Spool (verify size + checksum into a temp file); Decompress; ReadPackages (visit callback)
+internal/source   open metadata files: DirSource (os.OpenInRoot) or HTTPSource (GET, raw bytes); New picks one
 internal/check    Checker interface + Result; HTTPChecker (HEAD) and LocalChecker (os.Stat)
 internal/report   text and JSON output
 ```
 
-Planned additions (docs/PLAN.md): `internal/source` (open metadata over HTTP or from a directory) and
-`internal/testrepo` (test-only fake repositories served by `httptest`).
+Planned addition (docs/PLAN.md): `internal/testrepo` (test-only fake repositories served by `httptest`).
+Every href from metadata goes through `source`'s check (relative, stays inside the root) before any file or
+request; 404/410 and `fs.ErrNotExist` wrap `source.ErrNotFound`, anything else is "could not fetch".
 
 Intended flow: read `repodata/repomd.xml` -> `Primary().Location.Href` (relative to repo root; `.xml.gz`, `.xml.xz`
 or `.xml.zst` in real repos) -> spool it to a temp file and verify its size and checksum (ADR 0006), then decompress ->
