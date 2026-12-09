@@ -62,8 +62,8 @@ golangci-lint v2.16.0.
   `git -c k=v push`, `/usr/bin/git tag` and chains: each one shows the author an approval prompt with the exact
   command. It errs on the safe side (even `git tag -l`, or a command merely containing the text, asks). `gh release`
   is denied outright. PreToolUse hooks use `onFailure: block`, so a missing or broken hook blocks instead of letting
-  the command through. Don't put the literal words "git push"/"git tag" in a command (e.g. a commit message) unless
-  you mean to ask; use `git commit -F <file>`.
+  the command through. A commit message that mentions those commands also triggers the prompt; that's fine, the
+  author approves it after reading the message.
 - Don't rewrite or delete the author's work without asking; say why a change is needed.
 
 ## Architecture
