@@ -6,7 +6,7 @@ See [README.md](README.md) for the user-facing design, [docs/PLAN.md](docs/PLAN.
 milestones, and [docs/adr/](docs/adr/) for decisions. The project is also a public record of AI-assisted development:
 [docs/AI-WORKFLOW.md](docs/AI-WORKFLOW.md) logs each milestone honestly, mistakes included.
 
-## Status: partly implemented (M0-M2 done; M3 LocalChecker written, review pending)
+## Status: partly implemented (M0-M3 done; M4 next: HTTPChecker, worker pool, rate limits)
 
 Working and tested: `repo.ReadRepomd` / `Repomd.Primary`; `repo.ReadPackages` (streams `<package>` entries into
 `repo.Package` with name, EVR, arch, path, `xml:base`, size (-1 if unknown) and optional checksum);

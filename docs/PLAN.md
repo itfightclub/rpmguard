@@ -170,7 +170,9 @@ internal/testrepo   test-only helper: builds a fake repo in t.TempDir() and serv
 - **M4** `HTTPChecker` + classification + bounded `Run`. `xml:base` policy (author, 2026-12-09): default is
   to follow it over http/https only and report which hosts it points to; in the multi-repo config each repo
   can choose a stricter policy (same host only, or an allow-list).
-- **M5** reports, exit codes, `run()`, CLI goldens, README usage.
+- **M5** reports, exit codes, `run()`, CLI goldens, README usage. Carried over from the M2/M3 reviews: map both
+  `ErrTooLarge` sentinels; require decompressed size == `<open-size>`; fixed, tested JSON strings for `Status`
+  (`MarshalText`); `Unchecked` counts as Error (exit 3) on purpose; collapse repeated identical errors in reports.
 - **M6** integration test + recorded fixtures + v0.1 release notes (tagging only when you say so).
 
 Each step: tests first → implementation → `go build`, `go vet`, `go test -race`, `golangci-lint run`, with the output

@@ -253,3 +253,54 @@ test that failed (the FIFO test, for example, timed out after 2 s).
 
 **Still open from M2:** the decompressed size is only capped at `<open-size>`, not required to equal it; that
 goes in with the pipeline in M5.
+
+## 2026-12-09: M3, LocalChecker and path safety  (Claude Opus 5.5)
+
+**Asked:** implement `LocalChecker` with path safety, tests first.
+
+**Planned:** following the `add-check` skill, Claude wrote down every local case and its status before any code
+(OK, SizeUnknown, SizeMismatch, Missing only for "no such file", Error for everything else). Two questions changed the
+author's scaffold, so they went to the author first (below). Claude reused `source`'s href check rather than writing a
+second one, because two path checks that disagreed caused M2's `..` bug.
+
+**Built:** `b8d2b96..` (see `git log`): export `ParseHref` → `feat(check)` (types and `LocalChecker`) → docs →
+after the review, `fix(source)` (`%`), `test(check)`, README.
+
+**Tests first, honestly:** all 14 `LocalChecker` tests failed against the stub. That was partly the design: the zero
+`Status` is `Unchecked`, so the stub's empty `Result` failed every assertion instead of passing some as "OK". The
+tests added after the review pin behaviour that was already correct. To make sure they can fail, Claude reran the
+"plain `os.Stat` instead of `os.Root`" mutation: three tests now catch it, where only one did before.
+
+**AI got wrong, and how it was caught:**
+
+- **A present file could be reported Missing:** `ParseHref` percent-decoded hrefs, so a file named `lit%41.rpm` was
+  looked up as `litA.rpm`. That is the core rule broken. In M2 Claude had treated percent-encoding as a way to
+  *attack* the path check, not as a way to check the *wrong file*. **Caught by the review subagent.** Before fixing
+  it, Claude scanned 55,000+ real hrefs (AlmaLinux 9, EPEL 9, EPEL 10): none contains `%` (the only unusual character
+  is `^`, from caret versions). So refusing `%` costs nothing in practice.
+- **A mutation that proved nothing, again:** the third mutation didn't compile (an unused import), the same slip as in
+  M2. Caught by reading the output ("build failed" is not "test failed"); redone properly.
+- **Weak tests:** two tests asserted only `Status == Error`, which an unrelated setup failure would also satisfy.
+  Caught by the review; they now check the reason.
+- **An undocumented limit:** the doc comment said "symlinks within the root are followed", but `os.Root` refuses every
+  absolute symlink, even one pointing inside the root. Caught by the review; now documented (README, comment) and
+  pinned by a test.
+
+**Verified beyond unit tests:** a throwaway test built a fake mirror from the real EPEL 9 and AlmaLinux 9 metadata,
+with an empty placeholder file at each package's path and size, then checked every package: all 26,838 + 1,661 real
+hrefs pass the path check. The one deleted file came back as `missing` and the one resized file as `size-mismatch`.
+EPEL 9 took 0.5 s with a fresh `os.Root` per check.
+
+**Review pass:** a fresh general-purpose subagent. 1 bug (the `%` decoding, fixed), and 2 points to document or
+decide: absolute symlinks (documented and pinned), and the JSON form of `Status` plus the meaning of `Size` (`Size`
+documented now; JSON strings deferred to M5). Nits: N identical errors when the root is unreadable (M5: `source.New`
+already rejects a missing root, and the report will merge repeats), and a confusing message for `bash:1.rpm` (fixed).
+6 missing tests, all added. It tried symlink chains, loops, absolute directory links, a symlinked root, a relative
+root, a FIFO and 64 concurrent goroutines without finding an escape or a race.
+
+**Author decided:**
+
+- `Checker.Check(ctx, repo.Package)` replaces the scaffold's `(ctx, path, size)`, so results carry the package and
+  each checker applies the `xml:base` rule itself.
+- `Result.Status` replaces `Exists bool`; `Exists()` stays as a method.
+- `%` in hrefs is refused; absolute symlinks stay Error and are documented; the rest of the review as listed.
