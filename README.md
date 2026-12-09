@@ -17,18 +17,20 @@ fetching only headers or file stats.
 ## How it works
 
 1. Read `repodata/repomd.xml` and find the location of the **primary** metadata.
-2. Open the primary metadata (decompressing gzip when needed) and stream it, so large repositories are never
-   held in memory all at once.
+2. Fetch the primary metadata, check its size and checksum against `repomd.xml` before using it, then decompress
+   it (gzip, xz or zstd) and stream it, so large repositories are never held in memory all at once.
 3. For each package entry, check the file:
    - **Remote repositories:** send an HTTP `HEAD` request and compare `Content-Length` with the size in the metadata.
-   - **Local repositories:** `stat` the file under the repository root and compare its size.
+   - **Local repositories:** `stat` the file under the repository root and compare its size. Nothing outside the
+     root is ever looked at. Symlinks are followed only if they are relative and stay inside the root: a symlink with
+     an absolute target is reported as "could not check", even if it points into the repository.
 4. Print a report as plain text or JSON.
 
 Every result separates **"missing"** (the package is definitely absent) from **"could not check"** (a network
 error, a timeout, permission denied, and so on), so a failed check is never reported as a missing file.
 
-Checksum verification is not part of the first milestone, because it would need the full file and some metadata
-leaves the checksum out.
+Package checksums are not verified in v0.1, because that needs the full file and some metadata leaves them out.
+The metadata's own checksum is verified.
 
 ## Usage (planned)
 
