@@ -189,7 +189,7 @@ pinned by SHA. Go version comes from `go.mod`.
 
 Staleness by metadata age (`-max-age`), to be discussed first so rpmguard stays focused on one job. Prometheus
 metrics (`-metrics` text exposition, or a `serve` mode), scheduled checks around `dnf reposync`, an RPM
-package (spec file), a container image, a GitHub Action, package checksum verification (download mode),
+package (spec file), a container image (both must ship a third-party licence notices file, ADR 0002), a GitHub Action, package checksum verification (download mode),
 metalink/mirrorlist support, and comparing a mirror against an upstream reference.
 
 Added 2026-12-09 after discussing M1 with the author:

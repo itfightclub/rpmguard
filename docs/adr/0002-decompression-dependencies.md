@@ -18,8 +18,23 @@ The project otherwise uses only the standard library.
 The format is chosen from the href suffix and confirmed by magic bytes; a mismatch or unknown format is an error,
 not a guess. Uncompressed `.xml` is passed through.
 
-Both libraries are widely used, pure Go (no cgo) and BSD-licensed. Before adding them, check that they bring in no
-further transitive dependencies. No other dependency may be added without asking.
+Both libraries are widely used and pure Go (no cgo). No other dependency may be added without asking.
+
+**Checked on 2026-12-09, when they were added in M2** (in a scratch module, before touching the repo):
+
+| Module | Version | Transitive deps | Licence of the code rpmguard links |
+| --- | --- | --- | --- |
+| `github.com/klauspost/compress` | v1.20.5 (needs Go ≥ 1.25) | none | BSD-3-Clause; vendored `zstd/internal/xxhash` is MIT |
+| `github.com/ulikunitz/xz` | v0.5.18 | none | BSD-3-Clause |
+
+- `klauspost/compress` also contains Apache-2.0 (`gzhttp`) and other MIT code (`s2/cmd/...`) that rpmguard does not
+  import, so it isn't linked.
+- No cgo; `CGO_ENABLED=0` builds work. `klauspost/compress` has optional assembly fast paths and one small
+  internal package using `unsafe`, which is normal for a compression library.
+- The first version of this ADR said "BSD-licensed": not quite, since one linked package is MIT. Both are
+  permissive and compatible with rpmguard's MIT licence.
+- **Redistribution:** BSD-3-Clause and MIT require keeping the copyright notices with binaries, so release
+  artifacts (RPM, container image) must ship a third-party notices file.
 
 ## Consequences
 
