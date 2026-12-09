@@ -86,17 +86,17 @@ func (c *HTTPChecker) Check(ctx context.Context, pkg repo.Package) Result {
 	}
 
 	for attempt := 0; ; attempt++ {
-		resp, err := c.head(ctx, target) //nolint:bodyclose // head closes the body before returning
+		resp, host, err := c.follow(ctx, target) //nolint:bodyclose // head closes every body before returning
 		if ctx.Err() != nil {
 			// Cancelled (Ctrl-C, or the run ended): not the host's fault, no retry.
 			return fail(fmt.Errorf("HEAD %s: %w", target, context.Cause(ctx)))
 		}
 		var retry time.Duration // how long to wait before the one retry; -1 for none
 		if err != nil {
-			if errors.Is(err, ErrHostStopped) {
-				return fail(err)
+			if errors.Is(err, ErrHostStopped) || errors.Is(err, errBadRedirect) {
+				return fail(err) // not this host's failure
 			}
-			c.hosts.bucket(errorHost(err, target)).failure()
+			c.hosts.bucket(host).failure()
 			if !isTimeout(err) || attempt > 0 {
 				return fail(err)
 			}
@@ -130,8 +130,44 @@ func (c *HTTPChecker) Check(ctx context.Context, pkg repo.Package) Result {
 	}
 }
 
+// errBadRedirect marks a redirect that is a setup problem (a loop, too many
+// hops, no usable Location, another scheme), not a failure of the host.
+var errBadRedirect = errors.New("bad redirect")
+
+// follow sends HEAD for target and follows redirects (301, 302, 303, 307,
+// 308) itself, up to maxRedirects hops, to any http(s) host. Each hop is its
+// own request: it waits for its host's token outside the client timeout,
+// gets the full Client.Timeout, and a host that answers with a redirect is
+// credited with a success. On error, host is the host that failed.
+func (c *HTTPChecker) follow(ctx context.Context, target *url.URL) (resp *http.Response, host string, err error) {
+	u := target
+	for hop := 0; ; hop++ {
+		resp, err := c.head(ctx, u)
+		if err != nil {
+			return nil, u.Host, err
+		}
+		switch resp.StatusCode {
+		case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther,
+			http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+		default:
+			return resp, u.Host, nil
+		}
+		next, lerr := resp.Location()
+		switch {
+		case lerr != nil:
+			return nil, u.Host, fmt.Errorf("HEAD %s: %w: %s without a usable Location", u, errBadRedirect, resp.Status)
+		case next.Scheme != "http" && next.Scheme != "https":
+			return nil, u.Host, fmt.Errorf("HEAD %s: %w to %s: only http and https are followed", u, errBadRedirect, next.Redacted())
+		case hop == maxRedirects:
+			return nil, u.Host, fmt.Errorf("HEAD %s: %w: stopped after %d redirects", target, errBadRedirect, maxRedirects)
+		}
+		c.hosts.bucket(u.Host).success() // it answered, sensibly
+		u = next
+	}
+}
+
 // head sends one HEAD request for target, after waiting for the host's
-// token, and closes the (empty) body.
+// token, and closes the (empty) body. It doesn't follow redirects.
 func (c *HTTPChecker) head(ctx context.Context, target *url.URL) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodHead, target.String(), nil)
 	if err != nil {
@@ -145,7 +181,9 @@ func (c *HTTPChecker) head(ctx context.Context, target *url.URL) (*http.Response
 		return nil, fmt.Errorf("HEAD %s: %w", target, err)
 	}
 	client := *c.Client // copy: don't change the caller's client
-	client.CheckRedirect = c.checkRedirect
+	client.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse // follow handles redirects, one hop at a time
+	}
 	resp, err := client.Do(req) // the error names the method and URL
 	if err != nil {
 		return nil, err
@@ -218,18 +256,6 @@ func isTimeout(err error) bool {
 	return errors.As(err, &ne) && ne.Timeout()
 }
 
-// errorHost is the host a transport error came from: the URL in the
-// *url.Error (which may be a redirect target), else target's host.
-func errorHost(err error, target *url.URL) string {
-	var ue *url.Error
-	if errors.As(err, &ue) {
-		if u, perr := url.Parse(ue.URL); perr == nil && u.Host != "" {
-			return u.Host
-		}
-	}
-	return target.Host
-}
-
 // target is the URL to check: pkg.Path under xml:base if set, else BaseURL.
 func (c *HTTPChecker) target(pkg repo.Package) (*url.URL, error) {
 	base := c.BaseURL
@@ -241,14 +267,4 @@ func (c *HTTPChecker) target(pkg repo.Package) (*url.URL, error) {
 		base = b
 	}
 	return source.ResolveHref(base, pkg.Path)
-}
-
-// checkRedirect allows up to maxRedirects hops, each one waiting for a
-// token from the host it goes to. Go itself refuses redirects to schemes
-// other than http and https.
-func (c *HTTPChecker) checkRedirect(req *http.Request, via []*http.Request) error {
-	if len(via) > maxRedirects {
-		return fmt.Errorf("stopped after %d redirects", maxRedirects)
-	}
-	return c.hosts.bucket(req.URL.Host).wait(req.Context(), c.clock)
 }

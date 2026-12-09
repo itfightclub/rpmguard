@@ -258,3 +258,72 @@ func TestRateRecovers(t *testing.T) {
 		t.Errorf("rate after 100 successes = %v, want 10 (and no higher)", got)
 	}
 }
+
+func (b *bucket) failCount() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.fails
+}
+
+// A redirector that sometimes answers 503 is healthy whenever it redirects:
+// its failure count must reset, or it gets stopped although every package
+// ends up OK (M4 review).
+func TestRedirectorCountsSuccess(t *testing.T) {
+	a, b := testrepo.New(t), testrepo.New(t)
+	c, _ := politeChecker(t, a)
+	for i := range 25 {
+		p := fmt.Sprintf("p%d.rpm", i)
+		b.AddFile(p, 1)
+		a.Handle(p, testrepo.Sequence(testrepo.Status(http.StatusServiceUnavailable), testrepo.Redirect(b.URL.String()+p)))
+		if r := check(t, c, pkg(p, 1)); r.Status != OK {
+			t.Fatalf("%s: Status = %v, want %v (Err %v)", p, r.Status, OK, r.Err)
+		}
+	}
+	if n := c.hosts.bucket(a.URL.Host).failCount(); n > 1 {
+		t.Errorf("redirector failure count = %d, want it reset by each redirect", n)
+	}
+}
+
+// Waiting for the redirect target's token must not eat into the request
+// timeout, and must not count as the target's failure (M4 review). Real
+// clock: the bug is about real time passing.
+func TestRedirectWaitOutsideTimeout(t *testing.T) {
+	a, b := testrepo.New(t), testrepo.New(t)
+	b.Handle("busy.rpm", testrepo.StatusHeader(http.StatusTooManyRequests, "Retry-After", "1"))
+	b.AddFile(bashPath, 100)
+	a.Handle(bashPath, testrepo.Redirect(b.URL.String()+bashPath))
+	c := &HTTPChecker{BaseURL: a.URL, Client: &http.Client{Timeout: 300 * time.Millisecond}, UserAgent: testUA}
+
+	busy := pkg("busy.rpm", 1)
+	busy.Base = b.URL.String()
+	check(t, c, busy) // b now pauses for 1s
+	if r := check(t, c, pkg(bashPath, 100)); r.Status != OK {
+		t.Errorf("Status = %v, want %v (Err %v)", r.Status, OK, r.Err)
+	}
+	if na, nb := requests(a), requests(b); na != 1 || nb != 2 {
+		t.Errorf("requests: a %d, b %d; want 1 and 2 (no timeout, no retry)", na, nb)
+	}
+	if n := c.hosts.bucket(b.URL.Host).failCount(); n != 0 {
+		t.Errorf("b's failure count = %d, want 0", n)
+	}
+}
+
+// A redirect loop or a redirect to another scheme is a setup problem, not a
+// host failure: Error, but not counted towards the circuit breaker.
+func TestRedirectProblemsNotHostFailures(t *testing.T) {
+	tr := testrepo.New(t)
+	tr.Handle("loop.rpm", testrepo.Redirect("loop.rpm"))
+	tr.Handle("ftp.rpm", testrepo.Redirect("ftp://ftp.example.com/x.rpm"))
+	c, _ := politeChecker(t, tr)
+	for _, p := range []string{"loop.rpm", "ftp.rpm"} {
+		if r := check(t, c, pkg(p, 1)); r.Status != Error {
+			t.Errorf("%s: Status = %v, want %v", p, r.Status, Error)
+		}
+	}
+	if n := c.hosts.bucket(tr.URL.Host).failCount(); n != 0 {
+		t.Errorf("failure count = %d, want 0", n)
+	}
+	if n := requests(tr); n != 7 {
+		t.Errorf("server saw %d requests, want 7 (6 for the loop, 1 for ftp, no retries)", n)
+	}
+}
