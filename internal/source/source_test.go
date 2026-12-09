@@ -328,3 +328,41 @@ func TestNew(t *testing.T) {
 		}
 	}
 }
+
+// A missing repository directory is a usage problem, not a missing file.
+func TestDirRootMissing(t *testing.T) {
+	_, err := readAll(t, DirSource{Root: filepath.Join(t.TempDir(), "rpeo")}, "repodata/repomd.xml")
+	if err == nil || errors.Is(err, ErrNotFound) {
+		t.Errorf("error = %v, want an error that is not ErrNotFound", err)
+	}
+}
+
+func TestNewChecksDirectory(t *testing.T) {
+	opt := Options{Client: &http.Client{}, MaxBytes: 1}
+	dir := t.TempDir()
+	file := filepath.Join(dir, "repomd.xml")
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, repo := range []string{
+		filepath.Join(dir, "rpeo"), // typo
+		"file://" + filepath.ToSlash(dir) + "/rpeo",
+		file,        // a file, not a directory
+		"file:repo", // opaque file URL: no path
+		"file://" + filepath.ToSlash(dir) + "?x=1",
+		"file://" + filepath.ToSlash(dir) + "#frag",
+	} {
+		_, err := New(repo, opt)
+		if err == nil {
+			t.Errorf("New(%q) error = nil, want an error", repo)
+		} else if errors.Is(err, ErrNotFound) {
+			t.Errorf("New(%q) error = %v; must not read as a missing file", repo, err)
+		}
+	}
+}
+
+func TestHTTPStringNilBase(t *testing.T) {
+	if got := (&HTTPSource{}).String(); got == "" {
+		t.Errorf("String() = %q, want a placeholder", got)
+	}
+}

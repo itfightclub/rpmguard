@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -59,12 +60,31 @@ func New(repo string, opt Options) (Source, error) {
 		(len(u.Scheme) > 1 || runtime.GOOS != "windows") {
 		return newURL(repo, u, opt)
 	}
-	return DirSource{Root: repo}, nil
+	return dirSource(repo)
+}
+
+// dirSource checks that root is an existing directory, so a mistyped -repo is
+// reported up front, not later as a missing repomd.xml.
+func dirSource(root string) (Source, error) {
+	fi, err := os.Stat(root) //nolint:gosec // root is the user's own -repo argument, not metadata
+	if err != nil {
+		return nil, fmt.Errorf("repository directory: %w", err)
+	}
+	if !fi.IsDir() {
+		return nil, fmt.Errorf("repository %s is not a directory", root)
+	}
+	return DirSource{Root: root}, nil
 }
 
 func newURL(repo string, u *url.URL, opt Options) (Source, error) {
 	switch u.Scheme {
 	case "file":
+		switch {
+		case u.Opaque != "":
+			return nil, fmt.Errorf("file URL %q: want file:///absolute/path", repo)
+		case u.RawQuery != "" || u.ForceQuery || u.Fragment != "":
+			return nil, fmt.Errorf("file URL %q: a query or fragment is not supported", repo)
+		}
 		if u.Host != "" && u.Host != "localhost" {
 			return nil, fmt.Errorf("file URL %q: remote host %q is not supported", repo, u.Host)
 		}
@@ -72,7 +92,7 @@ func newURL(repo string, u *url.URL, opt Options) (Source, error) {
 		if runtime.GOOS == "windows" {
 			p = strings.TrimPrefix(p, "/") // file:///C:/repo -> C:/repo
 		}
-		return DirSource{Root: filepath.FromSlash(p)}, nil
+		return dirSource(filepath.FromSlash(p))
 	case "http", "https":
 		switch {
 		case u.Host == "":

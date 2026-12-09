@@ -80,7 +80,12 @@ func (h *HTTPSource) Open(ctx context.Context, href string) (io.ReadCloser, erro
 	return &limitedBody{rc: resp.Body, remaining: h.MaxBytes, what: "GET " + target}, nil
 }
 
-func (h *HTTPSource) String() string { return h.Base.String() }
+func (h *HTTPSource) String() string {
+	if h.Base == nil {
+		return "<http source without a base URL>"
+	}
+	return h.Base.String()
+}
 
 // discard reads a little of an unwanted body before closing it, so the
 // connection can be reused, without downloading a large error page.
