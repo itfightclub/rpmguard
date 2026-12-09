@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+
+	"github.com/itfightclub/rpmguard/internal/repo"
 )
 
 // implement remote checks with an http.Client.
@@ -15,11 +17,7 @@ type HTTPChecker struct {
 	Client  *http.Client
 }
 
-func (c *HTTPChecker) Check(
-	ctx context.Context,
-	packagePath string,
-	expectedSize int64,
-) Result {
+func (c *HTTPChecker) Check(ctx context.Context, pkg repo.Package) Result {
 	// Resolve the path against the BaseURL, issue HEAD, classify the response.
-	return Result{Path: packagePath}
+	return Result{Package: pkg}
 }

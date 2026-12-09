@@ -1,16 +1,65 @@
+// Package check finds out whether each package file listed in a
+// repository's metadata exists with the expected size.
+//
+// The core rule: "missing" is never confused with "could not check". Only a
+// definite absence is Missing; anything that stops a check from being
+// completed is Error, with the reason in Result.Err.
 package check
 
-import "context"
+import (
+	"context"
+	"fmt"
 
-// define the result type and the small shared interface. Keep “could not check” distinct from “missing.”
+	"github.com/itfightclub/rpmguard/internal/repo"
+)
 
-type Result struct {
-	Path   string
-	Exists bool
-	Size   int64
-	Err    error
+// Status is the outcome of checking one package (ADR 0004).
+type Status int
+
+const (
+	// Unchecked is the zero value: no checker set a status. It must never
+	// count as OK, so an unfinished or buggy checker can't make a broken
+	// repository look healthy. Reports treat it as Error.
+	Unchecked Status = iota
+	// OK: the file exists and its size matches.
+	OK
+	// SizeUnknown: the file exists, but a size to compare is missing (no
+	// Content-Length, or no <size> in the metadata). Counted as OK, with a note.
+	SizeUnknown
+	// SizeMismatch: the file exists with a different size. A definite problem.
+	SizeMismatch
+	// Missing: the file definitely does not exist (404/410, fs.ErrNotExist).
+	Missing
+	// Error: the check could not be completed; Result.Err says why.
+	Error
+)
+
+var statusNames = [...]string{"unchecked", "ok", "size-unknown", "size-mismatch", "missing", "error"}
+
+func (s Status) String() string {
+	if s >= 0 && int(s) < len(statusNames) {
+		return statusNames[s]
+	}
+	return fmt.Sprintf("Status(%d)", int(s))
 }
 
+// Result is the outcome for one package.
+//
+// Invariant: Err != nil exactly when Status is Error.
+type Result struct {
+	Package repo.Package // what was checked; Package.Size is the expected size (-1 if unknown)
+	Status  Status
+	Size    int64 // size found; -1 if not known (missing, error, or not reported)
+	Err     error
+}
+
+// Exists reports whether the file was found, whatever its size.
+func (r Result) Exists() bool {
+	return r.Status == OK || r.Status == SizeUnknown || r.Status == SizeMismatch
+}
+
+// Checker checks one package. Implementations must be safe for concurrent
+// use and must honour ctx.
 type Checker interface {
-	Check(ctx context.Context, packagePath string, expectedSize int64) Result
+	Check(ctx context.Context, pkg repo.Package) Result
 }
