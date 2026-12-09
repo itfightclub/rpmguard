@@ -3,10 +3,13 @@ package check
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/itfightclub/rpmguard/internal/repo"
@@ -155,10 +158,122 @@ func TestLocalSymlinkEscape(t *testing.T) {
 	c := &LocalChecker{Root: root}
 	for _, href := range []string{"Packages/link.rpm", "up/outside.rpm"} {
 		r := check(t, c, pkg(href, 100))
-		if r.Status != Error {
-			t.Errorf("href %q: Status = %v, want %v: a symlink out of the root must not be followed", href, r.Status, Error)
+		if r.Status != Error || !isEscape(r.Err) {
+			t.Errorf("href %q: Status = %v, Err = %v; want %v from os.Root's escape check", href, r.Status, r.Err, Error)
 		}
 	}
+}
+
+// isEscape reports whether err is os.Root refusing a path that leads out of
+// the root, as opposed to some other failure (the href check, or the test's
+// own setup) that would also give Error.
+func isEscape(err error) bool {
+	return err != nil && !errors.Is(err, source.ErrUnsafePath) && strings.Contains(err.Error(), "escapes")
+}
+
+// A dangling symlink that would point outside is Error, not Missing:
+// os.Root refuses it before finding out that the target doesn't exist.
+func TestLocalDanglingSymlinkEscape(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need extra privileges on Windows")
+	}
+	root := t.TempDir()
+	writeRPM(t, root, "Packages/placeholder", 0)
+	for name, target := range map[string]string{
+		"relative.rpm": "../../nowhere.rpm",
+		"absolute.rpm": filepath.Join(t.TempDir(), "nowhere.rpm"),
+	} {
+		if err := os.Symlink(target, filepath.Join(root, "Packages", name)); err != nil {
+			t.Fatal(err)
+		}
+		r := check(t, &LocalChecker{Root: root}, pkg("Packages/"+name, 100))
+		if r.Status != Error || !isEscape(r.Err) {
+			t.Errorf("%s -> %s: Status = %v, Err = %v; want %v (escape), not %v", name, target, r.Status, r.Err, Error, Missing)
+		}
+	}
+}
+
+// Known limitation, pinned here: os.Root refuses every absolute symlink, even
+// one whose target is inside the root. Such a repository reads as Error
+// (exit 3), never as Missing or OK. See the README's local repository notes
+// and LocalChecker's doc comment.
+func TestLocalAbsoluteSymlinkInsideRoot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need extra privileges on Windows")
+	}
+	root := t.TempDir()
+	writeRPM(t, root, "pool/bash.rpm", 100)
+	if err := os.MkdirAll(filepath.Join(root, "Packages", "b"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "pool", "bash.rpm"), filepath.Join(root, filepath.FromSlash(bashPath))); err != nil {
+		t.Fatal(err)
+	}
+	r := check(t, &LocalChecker{Root: root}, pkg(bashPath, 100))
+	if r.Status != Error || !isEscape(r.Err) {
+		t.Errorf("Status = %v, Err = %v; want %v (escape)", r.Status, r.Err, Error)
+	}
+}
+
+func TestLocalSymlinkLoop(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need extra privileges on Windows")
+	}
+	root := t.TempDir()
+	dir := filepath.Join(root, "Packages")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("b.rpm", filepath.Join(dir, "a.rpm")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("a.rpm", filepath.Join(dir, "b.rpm")); err != nil {
+		t.Fatal(err)
+	}
+	r := check(t, &LocalChecker{Root: root}, pkg("Packages/a.rpm", 100))
+	if r.Status != Error || errors.Is(r.Err, source.ErrUnsafePath) {
+		t.Errorf("Status = %v, Err = %v; want %v from the loop", r.Status, r.Err, Error)
+	}
+}
+
+func TestLocalZeroBytes(t *testing.T) {
+	root := t.TempDir()
+	writeRPM(t, root, bashPath, 0)
+	if r := check(t, &LocalChecker{Root: root}, pkg(bashPath, 0)); r.Status != OK || r.Size != 0 {
+		t.Errorf("expected 0: Status = %v, Size = %d; want %v, 0", r.Status, r.Size, OK)
+	}
+	if r := check(t, &LocalChecker{Root: root}, pkg(bashPath, 100)); r.Status != SizeMismatch {
+		t.Errorf("expected 100: Status = %v, want %v", r.Status, SizeMismatch)
+	}
+}
+
+// One LocalChecker shared by many goroutines, as the worker pool will use it.
+// Run with -race.
+func TestLocalConcurrent(t *testing.T) {
+	root := t.TempDir()
+	for i := range 20 {
+		writeRPM(t, root, fmt.Sprintf("Packages/p%d.rpm", i), int64(i))
+	}
+	c := &LocalChecker{Root: root}
+	var wg sync.WaitGroup
+	for g := range 16 {
+		wg.Go(func() {
+			for i := range 20 {
+				want := OK
+				if (i+g)%5 == 0 {
+					want = SizeMismatch
+				}
+				size := int64(i)
+				if want == SizeMismatch {
+					size++
+				}
+				if r := c.Check(context.Background(), pkg(fmt.Sprintf("Packages/p%d.rpm", i), size)); r.Status != want {
+					t.Errorf("p%d: Status = %v, want %v (Err %v)", i, r.Status, want, r.Err)
+				}
+			}
+		})
+	}
+	wg.Wait()
 }
 
 // A symlink inside the root is followed (mirrors use them for shared files).
@@ -212,11 +327,14 @@ func TestLocalNotRegular(t *testing.T) {
 // "Packages" is a file, so "Packages/b/bash.rpm" can't be opened. Kept as
 // Error, not Missing: only a definite "no such file" is Missing.
 func TestLocalNotADirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows reports a file used as a directory as path-not-found")
+	}
 	root := t.TempDir()
 	writeRPM(t, root, "Packages", 1)
 	r := check(t, &LocalChecker{Root: root}, pkg(bashPath, 100))
-	if r.Status != Error {
-		t.Errorf("Status = %v, want %v (Err %v)", r.Status, Error, r.Err)
+	if r.Status != Error || !errors.Is(r.Err, syscall.ENOTDIR) {
+		t.Errorf("Status = %v, Err = %v; want %v wrapping ENOTDIR", r.Status, r.Err, Error)
 	}
 }
 

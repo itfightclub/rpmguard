@@ -22,7 +22,9 @@ type LocalChecker struct {
 // Path safety comes first: the href must pass source.ParseHref (relative, no
 // "..", no other host) before anything touches the disk, and the stat goes
 // through an os.Root, so a symlink inside the repository can't lead outside
-// it. Symlinks within the root are followed.
+// it. Relative symlinks that stay within the root are followed; os.Root
+// refuses every absolute symlink, even one pointing inside the root, so
+// those are Error (a known limitation, documented in the README).
 //
 // Only "no such file" (fs.ErrNotExist, including a symlink to nothing) is
 // Missing. Permission errors, a path component that is a file, a

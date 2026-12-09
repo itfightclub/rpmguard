@@ -49,8 +49,11 @@ func (s Status) String() string {
 type Result struct {
 	Package repo.Package // what was checked; Package.Size is the expected size (-1 if unknown)
 	Status  Status
-	Size    int64 // size found; -1 if not known (missing, error, or not reported)
-	Err     error
+	// Size is the size found, or -1 if none was: Missing, Error, and an HTTP
+	// SizeUnknown (no Content-Length). A local SizeUnknown has the real size,
+	// since there only the metadata's <size> is missing.
+	Size int64
+	Err  error
 }
 
 // Exists reports whether the file was found, whatever its size.
