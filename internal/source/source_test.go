@@ -113,7 +113,7 @@ func TestDirSymlinkEscape(t *testing.T) {
 
 func TestDirDirectory(t *testing.T) {
 	_, err := readAll(t, DirSource{Root: newDir(t)}, "repodata")
-	if err == nil || errors.Is(err, ErrNotFound) {
+	if err == nil || errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), "not a regular file") {
 		t.Errorf("error = %v, want a not-a-regular-file error", err)
 	}
 }
