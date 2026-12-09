@@ -7,7 +7,7 @@ import (
 
 // Read repodata/repomd.xml and find the primary metadata location.
 // Only the subset of the document rpmguard needs is decoded; unknown
-// elements (open-checksum, timestamp, open-size, ...) are ignored.
+// elements (timestamp, database_version, ...) are ignored.
 //
 // Struct tags omit the namespace, so encoding/xml matches these elements in
 // any namespace, including the default http://linux.duke.edu/metadata/repo.
@@ -23,7 +23,11 @@ type Data struct {
 	Type     string   `xml:"type,attr"`
 	Checksum Checksum `xml:"checksum"`
 	Location Location `xml:"location"`
-	Size     int64    `xml:"size"`
+	Size     int64    `xml:"size"` // compressed size; 0 if absent
+
+	// Size and checksum of the decompressed content.
+	OpenSize     int64    `xml:"open-size"` // 0 if absent
+	OpenChecksum Checksum `xml:"open-checksum"`
 }
 
 type Checksum struct {

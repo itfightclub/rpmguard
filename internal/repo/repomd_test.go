@@ -38,6 +38,12 @@ func TestReadRepomd(t *testing.T) {
 	if p.Size != 1234 {
 		t.Errorf("Size = %d, want 1234", p.Size)
 	}
+	if p.OpenSize != 5678 {
+		t.Errorf("OpenSize = %d, want 5678", p.OpenSize)
+	}
+	if p.OpenChecksum.Type != "sha256" || p.OpenChecksum.Value != "bbbb2222" {
+		t.Errorf("OpenChecksum = %+v, want {Type:sha256 Value:bbbb2222}", p.OpenChecksum)
+	}
 }
 
 func TestPrimaryMissing(t *testing.T) {
