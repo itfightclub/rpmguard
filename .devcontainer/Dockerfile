@@ -1,7 +1,7 @@
 # ------------------------------------------------------------
 # Base image – official Go (security‑maintained)
 # ------------------------------------------------------------
-FROM docker.io/library/golang:1.26.0
+FROM docker.io/library/golang:1.27.5
 
 # ------------------------------------------------------------
 # Args/Variables
@@ -26,6 +26,30 @@ RUN apt-get update \
     # sudo = changes while developing
     # towncrier = changelog tool
     # tree = documentation & dev work
+
+# ------------------------------------------------------------
+# golangci-lint (pinned release binary, checksum-verified).
+# Bump the version and both checksums together, from
+# https://github.com/golangci/golangci-lint/releases
+# ------------------------------------------------------------
+ARG GOLANGCI_LINT_VERSION=2.16.0
+ARG GOLANGCI_LINT_SHA256_AMD64=9bb2f6f4a1d527a30f4dbf185efcb6435e86578f3bef62eb0a476467ca15e758
+ARG GOLANGCI_LINT_SHA256_ARM64=528fd13315d32c624407cbd1f8e0193cbb469c3911ff5c998fbc5a40091e1066
+RUN set -eux; \
+    arch="$(dpkg --print-architecture)"; \
+    case "$arch" in \
+        amd64) sum="$GOLANGCI_LINT_SHA256_AMD64" ;; \
+        arm64) sum="$GOLANGCI_LINT_SHA256_ARM64" ;; \
+        *) echo "unsupported architecture: $arch" >&2; exit 1 ;; \
+    esac; \
+    name="golangci-lint-${GOLANGCI_LINT_VERSION}-linux-${arch}"; \
+    curl -fsSL -o /tmp/gl.tar.gz \
+        "https://github.com/golangci/golangci-lint/releases/download/v${GOLANGCI_LINT_VERSION}/${name}.tar.gz"; \
+    echo "${sum}  /tmp/gl.tar.gz" | sha256sum -c -; \
+    tar -xzf /tmp/gl.tar.gz -C /tmp; \
+    install -m 0755 "/tmp/${name}/golangci-lint" /usr/local/bin/golangci-lint; \
+    rm -rf /tmp/gl.tar.gz "/tmp/${name}"; \
+    golangci-lint version
 
 # ------------------------------------------------------------
 # Give the $USERNAME password‑less sudo. 

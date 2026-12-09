@@ -1,7 +1,9 @@
 {
   "name": "rpmguard",
-  "dockerFile": "Dockerfile",
-  "context": "..",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "context": ".."
+  },
   "remoteUser": "rpmguard",
   "workspaceFolder": "/workspace",
 
