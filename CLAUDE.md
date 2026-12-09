@@ -6,15 +6,16 @@ See [README.md](README.md) for the user-facing design, [docs/PLAN.md](docs/PLAN.
 milestones, and [docs/adr/](docs/adr/) for decisions. The project is also a public record of AI-assisted development:
 [docs/AI-WORKFLOW.md](docs/AI-WORKFLOW.md) logs each milestone honestly, mistakes included.
 
-## Status: partly implemented (M0-M2 done; M3 next: LocalChecker and path safety)
+## Status: partly implemented (M0-M2 done; M3 LocalChecker written, review pending)
 
 Working and tested: `repo.ReadRepomd` / `Repomd.Primary`; `repo.ReadPackages` (streams `<package>` entries into
 `repo.Package` with name, EVR, arch, path, `xml:base`, size (-1 if unknown) and optional checksum);
 `repo.Spool` (temp file, exact size + checksum), `repo.NewVerifyingReader`, `repo.Decompress` (gz/xz/zst, output
-and decoder-window caps); `source.New`, `DirSource`, `HTTPSource`. Nothing wires them together yet. Still stubs:
+and decoder-window caps); `source.New`, `DirSource`, `HTTPSource`; `check.LocalChecker` and the `check.Status` /
+`check.Result` types. Nothing wires them together yet. Still stubs:
 
 - `cmd/rpmguard/main.go` declares the `-repo` and `-format` flags, then prints `rpmguard: not implemented` and exits 2.
-- `HTTPChecker.Check` and `LocalChecker.Check` return an empty `Result`.
+- `HTTPChecker.Check` returns `Result{Package: pkg}`, whose zero `Status` is `Unchecked` (never OK).
 - `internal/report/{text,json}.go` contain only `package report`.
 
 The comments in the stubs are the author's TODO notes and describe the intended design. Read them before
@@ -78,7 +79,7 @@ golangci-lint v2.16.0.
 cmd/rpmguard      main: parse flags, pick a checker (URL vs directory), run, print. No parsing logic here.
 internal/repo     repomd.xml; Spool (verify size + checksum into a temp file); Decompress; ReadPackages (visit callback)
 internal/source   open metadata files: DirSource (os.OpenInRoot) or HTTPSource (GET, raw bytes); New picks one
-internal/check    Checker interface + Result; HTTPChecker (HEAD) and LocalChecker (os.Stat)
+internal/check    Checker.Check(ctx, repo.Package) Result; Status; HTTPChecker (HEAD) and LocalChecker (os.Root stat)
 internal/report   text and JSON output
 ```
 
@@ -99,8 +100,9 @@ or `.xml.zst` in real repos) -> spool it to a temp file and verify its size and 
   all packages into a slice.
 - **Inject dependencies.** `HTTPChecker` takes a `*http.Client` so tests can use `httptest.Server` with short timeouts.
   Pass `context.Context` through to requests.
-- **Path safety in `LocalChecker`.** Validate that the joined path stays under `Root`, so a location like
-  `../../etc/passwd` cannot escape. Do this before `os.Stat`.
+- **Path safety in `LocalChecker`.** Every href goes through `source.ParseHref` before the disk is touched, so a
+  location like `../../etc/passwd` is refused (Error, never Missing), and the stat goes through an `os.Root`, so a
+  symlink can't escape `Root` either. Don't add a second, separate path check: the two would drift (M2 review).
 - **No *package* checksum verification in v0.1.** It needs the full file and some metadata omits checksums;
   `Package.Checksum` is optional. *Metadata* checksums are verified (repomd `<checksum>` of the primary file,
   hashed while streaming) because that needs no extra download.

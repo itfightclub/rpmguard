@@ -20,6 +20,10 @@ Per-package `Status`:
 | `SizeMismatch` | Exists, wrong size | Content-Length or `stat` size differs from `<size package>` |
 | `Error` | Could not check | timeout, DNS, 5xx, 403, permission denied, unsafe path, unexpected redirect |
 
+The zero value of `Status` is a sixth, internal one, `Unchecked` (added in M3): no checker set a status. It is
+never OK, and reports count it as `Error`, so a checker bug can't make a broken repository look healthy.
+`Result.Err` is set exactly when the status is `Error`.
+
 Process exit code:
 
 | Exit | Meaning |
