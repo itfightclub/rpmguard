@@ -99,3 +99,15 @@ happened to each:
 - No `gh` or credentials in the dev container, because the container definition is public. Commits happen in the
   container; pushes happen from the Windows host.
 - Conventional commits.
+
+**Verified after the author rebuilt the container and restarted Claude Code (same day):**
+
+- `go version` reports go1.27.5; `golangci-lint version` reports 2.16.0.
+- Format hook, live: a badly spaced line written with the Edit tool was gofmt'd immediately.
+- Vet hook, live: a temporary file with a `Printf` type mismatch made `git commit` fail with the vet error and no
+  commit was created. The file was then removed.
+- Push guard, live: both `git -C . push --dry-run` and `git push --dry-run` were blocked by `block-push-tag.sh`.
+  The hook runs before the deny rule, so the deny rule itself wasn't exercised; it is now a backup.
+- The remote is HTTPS, and VS Code's credential helper is forwarded into the container, so the author can push
+  from the container terminal. Claude can't.
+- Still unverified: the CI workflow, until the first push.

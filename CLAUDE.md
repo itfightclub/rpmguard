@@ -6,7 +6,7 @@ See [README.md](README.md) for the user-facing design, [docs/PLAN.md](docs/PLAN.
 milestones, and [docs/adr/](docs/adr/) for decisions. The project is also a public record of AI-assisted development:
 [docs/AI-WORKFLOW.md](docs/AI-WORKFLOW.md) logs each milestone honestly, mistakes included.
 
-## Status: scaffold, mostly unimplemented (M0 files committed; pending a container rebuild and a live hook check; M1 next)
+## Status: scaffold, mostly unimplemented (M0 done and verified 2026-12-09; M1 next)
 
 Only `repo.ReadRepomd` / `Repomd.Primary` work and are tested. Everything else is a stub:
 
@@ -34,8 +34,8 @@ go test ./internal/repo -run TestReadRepomd -v   # single test
 go run ./cmd/rpmguard -repo <url-or-dir> [-format text|json]
 ```
 
-Module `github.com/itfightclub/rpmguard`, `go 1.26.0` in go.mod. The dev container Dockerfile and CI use Go 1.27.5,
-plus golangci-lint v2.16.0 (a container started before 2026-12-09 still has Go 1.26.0 and no golangci-lint: rebuild it).
+Module `github.com/itfightclub/rpmguard`, `go 1.26.0` in go.mod. The dev container and CI use Go 1.27.5 and
+golangci-lint v2.16.0.
 
 **Dependencies:** standard library, plus two approved for decompression (ADR 0002):
 `github.com/klauspost/compress` (zstd) and `github.com/ulikunitz/xz`. Ask before adding any other.
