@@ -6,7 +6,7 @@ See [README.md](README.md) for the user-facing design, [docs/PLAN.md](docs/PLAN.
 milestones, and [docs/adr/](docs/adr/) for decisions. The project is also a public record of AI-assisted development:
 [docs/AI-WORKFLOW.md](docs/AI-WORKFLOW.md) logs each milestone honestly, mistakes included.
 
-## Status: scaffold, mostly unimplemented (M0 done; M1 next, see docs/PLAN.md)
+## Status: scaffold, mostly unimplemented (M0 files committed; pending a container rebuild and a live hook check; M1 next)
 
 Only `repo.ReadRepomd` / `Repomd.Primary` work and are tested. Everything else is a stub:
 
@@ -28,12 +28,14 @@ golangci-lint run ./...                          # config: .golangci.yml (v2)
 golangci-lint fmt                                # gofmt + goimports
 go test -race ./...
 go test ./internal/repo -run TestReadRepomd -v   # single test
-go test ./... -update                            # regenerate golden files, then review the diff
-RPMGUARD_INTEGRATION=1 go test -tags integration ./...   # opt-in, hits public mirrors
+# planned, not yet available:
+# go test ./... -update                          # regenerate golden files (M5), then review the diff
+# RPMGUARD_INTEGRATION=1 go test -tags integration ./...   # opt-in, public mirrors (M6)
 go run ./cmd/rpmguard -repo <url-or-dir> [-format text|json]
 ```
 
-Module `github.com/itfightclub/rpmguard`, `go 1.26.0` in go.mod; the dev container and CI run Go 1.27.5.
+Module `github.com/itfightclub/rpmguard`, `go 1.26.0` in go.mod. The dev container Dockerfile and CI use Go 1.27.5,
+plus golangci-lint v2.16.0 (a container started before 2026-12-09 still has Go 1.26.0 and no golangci-lint: rebuild it).
 
 **Dependencies:** standard library, plus two approved for decompression (ADR 0002):
 `github.com/klauspost/compress` (zstd) and `github.com/ulikunitz/xz`. Ask before adding any other.
@@ -53,7 +55,7 @@ Module `github.com/itfightclub/rpmguard`, `go 1.26.0` in go.mod; the dev contain
 
 - **Public sources only.** Fixtures, examples and tests use public distros and mirrors (AlmaLinux, Rocky, Fedora,
   EPEL) or `example.com`. No employer code, internal hostnames, configs or names, anywhere.
-- **No network in unit tests.** Use `httptest` and `internal/testrepo`. Real mirrors only in the opt-in
+- **No network in unit tests.** Use `httptest` (and `internal/testrepo` once it exists, M2-M4). Real mirrors only in the opt-in
   `integration` build tag, with `-limit` to stay polite.
 - **Never push, tag or publish a release** without the user's explicit go-ahead (also denied in
   `.claude/settings.json`). The user pushes from their Windows checkout.
@@ -90,7 +92,7 @@ or `.xml.zst` in real repos) -> open/fetch it, verify its checksum while streami
   `Package.Checksum` is optional. *Metadata* checksums are verified (repomd `<checksum>` of the primary file,
   hashed while streaming) because that needs no extra download.
 - **Exit codes are an interface:** 0 OK, 1 definite problems, 2 usage/could not start, 3 some packages could not be
-  checked (ADR 0004). Don't change them without asking.
+  checked (ADR 0004; the README gets the table in M5). Don't change them without asking.
 
 ## Metadata notes
 
@@ -109,9 +111,8 @@ or `.xml.zst` in real repos) -> open/fetch it, verify its checksum while streami
   `internal/repo/testdata/repomd.xml`). Add small `primary.xml` fixtures for parser tests; tiny inline XML strings
   are fine for edge cases (see `TestPrimaryMissing`).
 - Tests use `t.Fatal` for setup failures and `t.Errorf` for field comparisons, in the form `got = %q, want %q`.
-- Golden files (`testdata/*.golden`) for report and CLI output; regenerate with `-update` and review the diff.
-- Recorded fixtures from real public repos live in `internal/repo/testdata/recorded/` with a README noting source
-  URL and date.
+- Planned (M5/M6): golden files (`testdata/*.golden`) for report and CLI output, regenerated with `-update`; recorded
+  fixtures from real public repos in `internal/repo/testdata/recorded/` with a README noting source URL and date.
 
 ## Repo housekeeping
 

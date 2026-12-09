@@ -17,7 +17,8 @@ hammer volunteer-run mirrors and run out of file descriptors.
   to N, so connections are reused rather than reopened.
 - Cancelling the context (Ctrl-C, or a fatal metadata error) stops the producer and the workers; no goroutine leaks.
   This is tested with `-race`.
-- No automatic retries in v0.1 beyond what is in the plan; a failed check is reported as `Error`, never
+- At most one retry per package in v0.1, and only for timeouts and 5xx (PLAN: "retries beyond one" are out of
+  scope); a check that still fails is reported as `Error`, never
   `Missing` (ADR 0004).
 
 ## Consequences

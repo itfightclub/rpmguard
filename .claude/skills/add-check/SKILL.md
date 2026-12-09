@@ -14,7 +14,7 @@ Write down, in your reply to the user:
 - The trigger (HTTP status, header, `fs` error, path shape).
 - The `Status` it maps to: `OK`, `Missing`, `SizeMismatch`, `SizeUnknown` or `Error`. Only a *definite* absence
   is `Missing`. If in doubt, it is `Error` with a useful `Err`.
-- The exit code it leads to (README and ADR 0004 hold the table). If the exit code table must change, stop and
+- The exit code it leads to (ADR 0004 holds the table; the README too, from M5). If the exit code table must change, stop and
   ask: it is a public interface.
 
 ## 2. Write the failing test
