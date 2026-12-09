@@ -1,7 +1,32 @@
 {
     "cSpell.words": [
+        "AlmaLinux",
+        "bodyclose",
+        "EPEL",
+        "errorlint",
+        "filelists",
+        "gofmt",
+        "goimports",
+        "golangci",
+        "goldens",
+        "gosec",
+        "httptest",
+        "klauspost",
+        "metalink",
+        "mirrorlist",
+        "nilerr",
+        "noctx",
+        "pkgid",
         "repodata",
         "repomd",
-        "rpmguard"
+        "reposync",
+        "rpmguard",
+        "stdlib",
+        "testrepo",
+        "towncrier",
+        "ulikunitz",
+        "unconvert",
+        "usestdlibvars",
+        "zstd"
     ]
 }

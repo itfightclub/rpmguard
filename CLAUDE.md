@@ -2,9 +2,11 @@
 
 rpmguard is a Go CLI that checks whether the packages listed in an RPM (yum/dnf) repository's metadata actually
 exist with the expected size, using HTTP `HEAD` for remote repos or `stat` for local ones, without downloading RPMs.
-See [README.md](README.md) for the user-facing design.
+See [README.md](README.md) for the user-facing design, [docs/PLAN.md](docs/PLAN.md) for the v0.1 plan and
+milestones, and [docs/adr/](docs/adr/) for decisions. The project is also a public record of AI-assisted development:
+[docs/AI-WORKFLOW.md](docs/AI-WORKFLOW.md) logs each milestone honestly, mistakes included.
 
-## Status: scaffold, mostly unimplemented
+## Status: scaffold, mostly unimplemented (M0 done; M1 next, see docs/PLAN.md)
 
 Only `repo.ReadRepomd` / `Repomd.Primary` work and are tested. Everything else is a stub:
 
@@ -22,13 +24,40 @@ changes small and explain non-obvious Go idioms when asked.
 ```sh
 go build ./...
 go vet ./...
-go test ./...
+golangci-lint run ./...                          # config: .golangci.yml (v2)
+golangci-lint fmt                                # gofmt + goimports
+go test -race ./...
 go test ./internal/repo -run TestReadRepomd -v   # single test
+go test ./... -update                            # regenerate golden files, then review the diff
+RPMGUARD_INTEGRATION=1 go test -tags integration ./...   # opt-in, hits public mirrors
 go run ./cmd/rpmguard -repo <url-or-dir> [-format text|json]
 ```
 
-Module `github.com/itfightclub/rpmguard`, `go 1.25.0` in go.mod; the dev container runs Go 1.26.0.
-Standard library only, no third-party dependencies: keep it that way unless the user agrees otherwise.
+Module `github.com/itfightclub/rpmguard`, `go 1.26.0` in go.mod; the dev container and CI run Go 1.27.5.
+
+**Dependencies:** standard library, plus two approved for decompression (ADR 0002):
+`github.com/klauspost/compress` (zstd) and `github.com/ulikunitz/xz`. Ask before adding any other.
+
+## Definition of done (every change)
+
+1. Tests first where practical; new behaviour has a test that failed before the change.
+2. `go build ./... && go vet ./... && golangci-lint run ./... && go test -race ./...` all pass, and the **output is
+   shown** to the user. Never claim something works without running it.
+3. Docs updated: README if user-visible, an ADR for a real design choice, CLAUDE.md if a convention changed.
+4. Small conventional commit (`feat:`, `fix:`, `test:`, `docs:`, `chore:`, `ci:`, `build:`, `refactor:`), with a
+   scope when useful (`feat(check): ...`). Commits are made in the dev container, local only.
+5. At the end of a milestone, use the `milestone-review` skill: independent review subagent, then an entry in
+   `docs/AI-WORKFLOW.md`.
+
+## Guardrails
+
+- **Public sources only.** Fixtures, examples and tests use public distros and mirrors (AlmaLinux, Rocky, Fedora,
+  EPEL) or `example.com`. No employer code, internal hostnames, configs or names, anywhere.
+- **No network in unit tests.** Use `httptest` and `internal/testrepo`. Real mirrors only in the opt-in
+  `integration` build tag, with `-limit` to stay polite.
+- **Never push, tag or publish a release** without the user's explicit go-ahead (also denied in
+  `.claude/settings.json`). The user pushes from their Windows checkout.
+- Don't rewrite or delete the author's work without asking; say why a change is needed.
 
 ## Architecture
 
@@ -39,9 +68,12 @@ internal/check    Checker interface + Result; HTTPChecker (HEAD) and LocalChecke
 internal/report   text and JSON output
 ```
 
-Intended flow: read `repodata/repomd.xml` -> `Primary().Location.Href` (relative to repo root, usually `.xml.gz`) ->
-open/fetch it, wrap in `gzip.NewReader` when compressed -> `ReadPackages(r, visit)` -> `Checker.Check` per package ->
-report.
+Planned additions (docs/PLAN.md): `internal/source` (open metadata over HTTP or from a directory) and
+`internal/testrepo` (test-only fake repositories served by `httptest`).
+
+Intended flow: read `repodata/repomd.xml` -> `Primary().Location.Href` (relative to repo root; `.xml.gz`, `.xml.xz`
+or `.xml.zst` in real repos) -> open/fetch it, verify its checksum while streaming, decompress ->
+`ReadPackages(r, visit)` -> bounded worker pool calls `Checker.Check` per package -> report.
 
 ## Design rules (from the author)
 
@@ -54,8 +86,11 @@ report.
   Pass `context.Context` through to requests.
 - **Path safety in `LocalChecker`.** Validate that the joined path stays under `Root`, so a location like
   `../../etc/passwd` cannot escape. Do this before `os.Stat`.
-- **No checksum verification in the first milestone.** It needs the full file and some metadata omits checksums;
-  `Package.Checksum` is optional.
+- **No *package* checksum verification in v0.1.** It needs the full file and some metadata omits checksums;
+  `Package.Checksum` is optional. *Metadata* checksums are verified (repomd `<checksum>` of the primary file,
+  hashed while streaming) because that needs no extra download.
+- **Exit codes are an interface:** 0 OK, 1 definite problems, 2 usage/could not start, 3 some packages could not be
+  checked (ADR 0004). Don't change them without asking.
 
 ## Metadata notes
 
@@ -74,10 +109,16 @@ report.
   `internal/repo/testdata/repomd.xml`). Add small `primary.xml` fixtures for parser tests; tiny inline XML strings
   are fine for edge cases (see `TestPrimaryMissing`).
 - Tests use `t.Fatal` for setup failures and `t.Errorf` for field comparisons, in the form `got = %q, want %q`.
+- Golden files (`testdata/*.golden`) for report and CLI output; regenerate with `-update` and review the diff.
+- Recorded fixtures from real public repos live in `internal/repo/testdata/recorded/` with a README noting source
+  URL and date.
 
 ## Repo housekeeping
 
 - `SCRATCHPAD.md` is the author's gitignored scratch file; don't edit it or treat it as documentation.
 - New domain words that trip the spell checker go in `.vscode/settings.json` under `cSpell.words`.
 - The dev container (`.devcontainer/`) runs as user `rpmguard` with `/workspace` bind-mounted; `towncrier` is installed
-  but there is no changelog config yet.
+  but there is no changelog config yet. No `gh` or credentials in the container, by the author's choice.
+- `.gitattributes` forces LF; the host is Windows, so don't reintroduce CRLF.
+- Claude Code hooks (`.claude/hooks/`): Go files are formatted after each edit; `go vet` runs before `git commit`
+  and blocks it on failure.
