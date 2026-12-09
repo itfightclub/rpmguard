@@ -56,7 +56,7 @@ func (s *SpooledFile) Close() error {
 // from r or from the disk are returned as they are: those mean the metadata
 // could not be checked, not that it is wrong. On any error the temporary
 // file is already removed.
-func Spool(r io.Reader, d Data, dir string, maxBytes int64) (_ *SpooledFile, err error) {
+func Spool(r io.Reader, d Data, dir string, maxBytes int64) (*SpooledFile, error) {
 	href := d.Location.Href
 	switch {
 	case maxBytes <= 0:
@@ -80,8 +80,11 @@ func Spool(r io.Reader, d Data, dir string, maxBytes int64) (_ *SpooledFile, err
 	// process leaves nothing behind. Windows refuses to remove an open file;
 	// there Close removes it instead.
 	s := &SpooledFile{f: f, unlinked: os.Remove(f.Name()) == nil}
+	// Clean up on every path except success, including a panic in r (where
+	// err would still be nil).
+	ok := false
 	defer func() {
-		if err != nil {
+		if !ok {
 			_ = s.Close() // the error that matters is the one being returned
 		}
 	}()
@@ -114,5 +117,6 @@ func Spool(r io.Reader, d Data, dir string, maxBytes int64) (_ *SpooledFile, err
 		return nil, fmt.Errorf("spool %s: %w", href, err)
 	}
 	s.size = n
+	ok = true
 	return s, nil
 }

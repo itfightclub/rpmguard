@@ -129,20 +129,63 @@ func TestSpoolDeclaredSizeOverLimit(t *testing.T) {
 
 func TestSpoolBadInput(t *testing.T) {
 	dir := t.TempDir()
+	check := func(name string, d Data, maxBytes int64, want string) {
+		t.Helper()
+		_, err := Spool(strings.NewReader(spoolData), d, dir, maxBytes)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: error = %v, want one containing %q", name, err, want)
+		}
+	}
 	d := spoolEntry(spoolData)
 	d.Checksum.Type = "md5"
-	if _, err := Spool(strings.NewReader(spoolData), d, dir, 1<<20); err == nil {
-		t.Error("md5 checksum: error = nil, want an error")
-	}
+	check("md5 checksum", d, 1<<20, `unsupported checksum type "md5"`)
 	d = spoolEntry(spoolData)
 	d.Size = -5
-	if _, err := Spool(strings.NewReader(spoolData), d, dir, 1<<20); err == nil {
-		t.Error("negative size: error = nil, want an error")
-	}
-	if _, err := Spool(strings.NewReader(spoolData), spoolEntry(spoolData), dir, 0); err == nil {
-		t.Error("maxBytes 0: error = nil, want an error")
-	}
+	check("negative size", d, 1<<20, "is negative")
+	check("maxBytes 0", spoolEntry(spoolData), 0, "must be > 0")
 	assertEmpty(t, dir, "bad input")
+}
+
+// A download cut short (Content-Length promised more) is "could not read",
+// not a size mismatch.
+func TestSpoolUnexpectedEOF(t *testing.T) {
+	dir := t.TempDir()
+	r := io.MultiReader(strings.NewReader(spoolData[:5]), errReader{io.ErrUnexpectedEOF})
+	_, err := Spool(r, spoolEntry(spoolData), dir, 1<<20)
+	if !errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, ErrSizeMismatch) || errors.Is(err, ErrChecksumMismatch) {
+		t.Errorf("error = %v, want io.ErrUnexpectedEOF and not a mismatch", err)
+	}
+	assertEmpty(t, dir, "after unexpected EOF")
+}
+
+type panicReader struct{}
+
+func (panicReader) Read([]byte) (int, error) { panic("reader bug") }
+
+// A panic while copying must still close the temp file (and on Windows
+// remove it): the cleanup used to run only when err != nil (M2 review).
+func TestSpoolPanicClosesFile(t *testing.T) {
+	countFDs := func() int {
+		ents, err := os.ReadDir("/proc/self/fd")
+		if err != nil {
+			t.Skip("no /proc/self/fd on this system")
+		}
+		return len(ents)
+	}
+	dir := t.TempDir()
+	before := countFDs()
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("Spool did not pass the panic on")
+			}
+		}()
+		_, _ = Spool(panicReader{}, spoolEntry(spoolData), dir, 1<<20)
+	}()
+	if after := countFDs(); after != before {
+		t.Errorf("open file descriptors = %d after the panic, want %d", after, before)
+	}
+	assertEmpty(t, dir, "after panic")
 }
 
 // maxBytes of math.MaxInt64 must not overflow the "one byte over" probe
