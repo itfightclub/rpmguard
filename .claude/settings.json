@@ -1,0 +1,57 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(go build *)",
+      "Bash(go vet *)",
+      "Bash(go test *)",
+      "Bash(go version)",
+      "Bash(go env *)",
+      "Bash(go list *)",
+      "Bash(gofmt *)",
+      "Bash(golangci-lint run *)",
+      "Bash(golangci-lint fmt *)",
+      "Bash(golangci-lint version)",
+      "Bash(git status *)",
+      "Bash(git diff *)",
+      "Bash(git log *)",
+      "Bash(git show *)",
+      "Bash(git ls-files *)",
+      "Bash(git branch --show-current)"
+    ],
+    "deny": [
+      "Bash(git push *)",
+      "Bash(git tag *)",
+      "Bash(gh release *)",
+      "Read(./.env)",
+      "Read(./.env.*)"
+    ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/format-go.sh\"",
+            "timeout": 60,
+            "statusMessage": "Formatting Go file"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/vet-before-commit.sh\"",
+            "timeout": 180,
+            "statusMessage": "go vet before commit"
+          }
+        ]
+      }
+    ]
+  }
+}
