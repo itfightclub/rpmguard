@@ -172,7 +172,8 @@ internal/testrepo   test-only helper: builds a fake repo in t.TempDir() and serv
   can choose a stricter policy (same host only, or an allow-list).
 - **M5** reports, exit codes, `run()`, CLI goldens, README usage. Carried over from the M2/M3 reviews: map both
   `ErrTooLarge` sentinels; require decompressed size == `<open-size>`; fixed, tested JSON strings for `Status`
-  (`MarshalText`); `Unchecked` counts as Error (exit 3) on purpose; collapse repeated identical errors in reports.
+  (`MarshalText`); `Unchecked` counts as Error (exit 3) on purpose; collapse repeated identical errors in reports;
+  show the final URL when a redirect led to a mirror (a 404 there is reported as Missing for the repo).
 - **M6** integration test + recorded fixtures + v0.1 release notes (tagging only when you say so).
 
 Each step: tests first → implementation → `go build`, `go vet`, `go test -race`, `golangci-lint run`, with the output

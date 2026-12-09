@@ -44,16 +44,22 @@ Behaviour:
 
 ## As built (M4)
 
-- Token bucket per `host:port`, burst 3. `Rate` 0 in code means the default; the CLI will reject `0` from users.
+- Token bucket per host, burst 3. Host keys are normalised (lower case, no trailing dot, default port filled in),
+  so `example.com` and `example.com:80` share a bucket. `Rate` 0 in code means the default; the CLI will reject
+  `0` from users. Rates below 0.01/s are refused (smaller ones overflow the wait).
 - 429: pause the host for `Retry-After` (seconds or HTTP date; 5 s if missing or unreadable; capped at 60 s),
   halve its rate (never below 0.1/s), and report the package as `Error` without retrying it. 503 with
-  `Retry-After`: the same pause and halving, then the one retry.
+  `Retry-After`: the same pause and halving, then the one retry. The pause empties the bucket, so requests resume
+  at the halved rate instead of with a burst saved up during the pause (M4 review).
 - Other 5xx and timeouts: one retry after 1 s times a jitter in [0.5, 1.5).
 - Recovery: each definite answer (any status but 429 and 5xx) raises a throttled rate by 1/50 of the configured
   rate, so about 50 successes get it back from half.
 - Circuit breaker: every failed attempt counts (so a retried package counts twice); a definite answer resets the
   count. A stopped host also refuses redirects to it.
-- Redirects: any http(s) host, at most 5 hops, each hop waiting for its target host's token (author's decision).
+- Redirects: any http(s) host, at most 5 hops (author's decision). rpmguard follows them itself, one request per
+  hop: each hop waits for its host's token outside the request timeout, gets the full timeout, and is counted as
+  a success or failure for its own host. A redirect loop or a non-http(s) target is `Error` but not a host
+  failure (M4 review: with Go's built-in following, a healthy redirector could be stopped).
 - Cancellation is never retried and never counts as a failure.
 - The ceiling of 32 workers and `-allow-high-concurrency` are CLI flags, so they arrive with the CLI in M5.
 

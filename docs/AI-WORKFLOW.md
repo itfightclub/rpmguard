@@ -304,3 +304,61 @@ root, a FIFO and 64 concurrent goroutines without finding an escape or a race.
   each checker applies the `xml:base` rule itself.
 - `Result.Status` replaces `Exists bool`; `Exists()` stays as a method.
 - `%` in hrefs is refused; absolute symlinks stay Error and are documented; the rest of the review as listed.
+
+## 2026-12-09: M4, HTTP checks, responsible load and the worker pool  (Claude Opus 5.5)
+
+**Asked:** `HTTPChecker` with classification, the per-host rate limits and backoff from ADR 0003, and a bounded
+`Run`. Tests first.
+
+**Planned:** five steps, each tested and committed on its own: classification with a fake server
+(`internal/testrepo`), the rate limit, politeness (429/503, one retry, circuit breaker), `Run`, then the review.
+Time is injected, so limiter tests use a fake clock and never sleep. One question went to the author: redirects.
+
+**Built:** `e2c81d0..` (see `git log`): refactor → `testrepo` → four `feat(check)` commits → docs → four `fix(check)`
+commits after the review.
+
+**Tests first, honestly:** each step's new tests failed against a stub, apart from those that check an absence:
+"waits 0 s on another host", "unlimited never waits", "404 is never retried" and "the breaker doesn't trip on
+non-consecutive failures" pass when the feature doesn't exist at all. Every feature was then mutated (removed or
+broken on purpose) to confirm a test fails: 20 mutations across the milestone.
+
+**AI got wrong, and how it was caught:**
+
+- **A hang in the token bucket:** with rates like 2.7/s, float rounding left 0.9999999 tokens and a wait that
+  truncated to 0 ns, so the loop spun forever (a CPU-burning hang in production after any 429). **Caught by
+  Claude's own recovery test**, which hung; a mutation confirms the test catches it.
+- **A test that couldn't fail:** Go's transport never asks for gzip on HEAD, so the "compressed length" test passed
+  even with the `Accept-Encoding: identity` protection removed. Caught by a mutation; the test now simulates a proxy
+  that adds gzip.
+- **A missing test:** nothing checked that idle time can't exceed the burst (a quiet minute would have allowed 600
+  requests at once). Caught by a mutation before the review.
+- **Tests tied to real time:** after the limiter landed, the classification tests really slept and the package
+  took 4.7 s. Fixed by making their helper unlimited with no backoff; the limiter has its own fake-clock tests.
+- **A test that didn't reproduce the bug it was written for:** the first "`Run` waits for the producer" test
+  passed against the broken code, because the workers only quit early when a queued package is waiting.
+  Caught by running it before the fix; rewritten to fill the queue first.
+- **Formatting outside the hook:** files edited by script skip the format-on-edit hook; lint (`gofmt`) caught it.
+
+**Verified beyond unit tests:** one manual run of the real `HTTPChecker` and `Run` at default settings against the
+AlmaLinux 9 mirror: 25 real packages `ok`, 1 made-up path `missing`, 26 requests in 2.33 s, which is exactly
+3 burst + 23 at 10/s.
+
+**Review pass:** a fresh general-purpose subagent. It confirmed that only 404/410 lead to Missing and that `Err`
+and `Status` agree on every path, then found:
+
+1. **Health was recorded only for the final host after redirects:** a redirector with occasional 503s was stopped
+   after 20 retried-but-fine requests, and a throttled redirector never recovered.
+2. **A huge `Retry-After` overflowed** to a negative pause, so the 429 was ignored.
+3. **`Run` could return while the parser was still reading** (after a cancel): a data race for the caller.
+4. **The rate-limit wait on a redirect hop used up Go's client timeout,** so our own politeness caused timeouts
+   that counted against the host.
+
+All four were reproduced by a failing test, then fixed; 1 and 4 by following redirects one hop at a time. Nits
+fixed: host keys normalised, a minimum rate of 0.01/s (smaller ones spun), no saved-up burst after a pause
+(requests resume at the halved rate). Documented: `emit` must not panic. Deferred to M5: show the final URL
+when a redirect led to a mirror.
+
+**Author decided:**
+
+- Redirects: follow to any http(s) host, including https→http, at most 5 hops.
+- All review findings fixed as proposed.
