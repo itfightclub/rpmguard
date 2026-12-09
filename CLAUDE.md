@@ -6,12 +6,12 @@ See [README.md](README.md) for the user-facing design, [docs/PLAN.md](docs/PLAN.
 milestones, and [docs/adr/](docs/adr/) for decisions. The project is also a public record of AI-assisted development:
 [docs/AI-WORKFLOW.md](docs/AI-WORKFLOW.md) logs each milestone honestly, mistakes included.
 
-## Status: scaffold, mostly unimplemented (M0 done and verified 2026-12-09; M1 next)
+## Status: scaffold, partly implemented (M0 done; M1 in progress)
 
-Only `repo.ReadRepomd` / `Repomd.Primary` work and are tested. Everything else is a stub:
+Working and tested: `repo.ReadRepomd` / `Repomd.Primary`, and `repo.ReadPackages` (streams `<package>` entries into
+`repo.Package` with name, EVR, arch, path, `xml:base`, size (-1 if unknown) and optional checksum). Still stubs:
 
 - `cmd/rpmguard/main.go` declares the `-repo` and `-format` flags, then prints `rpmguard: not implemented` and exits 2.
-- `repo.ReadPackages` walks XML tokens but never decodes `<package>` elements or calls `visit`.
 - `HTTPChecker.Check` and `LocalChecker.Check` return an empty `Result`.
 - `internal/report/{text,json}.go` contain only `package report`.
 

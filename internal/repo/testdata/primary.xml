@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Test fixture for ReadPackages. Structure and the bash, NetworkManager and tzdata values come from the
+  public AlmaLinux 9 BaseOS x86_64 primary.xml (repo.almalinux.org, fetched 2026-12-09), trimmed.
+  Edited for edge cases: tzdata has an xml:base (AlmaLinux doesn't use it); the bash source package is
+  made up and has no checksum and no size.
+-->
+<metadata xmlns="http://linux.duke.edu/metadata/common" xmlns:rpm="http://linux.duke.edu/metadata/rpm" packages="4">
+<package type="rpm">
+  <name>bash</name>
+  <arch>x86_64</arch>
+  <version epoch="0" ver="5.1.8" rel="9.el9"/>
+  <checksum type="sha256" pkgid="YES">05dc1b806bd5456d40e3d7f882ead037aaf480c596e83fbfb6ab86be74a2d8d1</checksum>
+  <summary>The GNU Bourne Again shell</summary>
+  <url>https://www.gnu.org/software/bash</url>
+  <time file="1714502365" build="1714487592"/>
+  <size package="1738587" installed="7738730" archive="7757916"/>
+  <location href="Packages/bash-5.1.8-9.el9.x86_64.rpm"/>
+  <format>
+    <rpm:license>GPLv3+</rpm:license>
+    <rpm:sourcerpm>bash-5.1.8-9.el9.src.rpm</rpm:sourcerpm>
+    <rpm:header-range start="4504" end="28229"/>
+    <rpm:provides>
+      <rpm:entry name="bash" flags="EQ" epoch="0" ver="5.1.8" rel="9.el9"/>
+    </rpm:provides>
+    <file>/usr/bin/bash</file>
+  </format>
+</package>
+<package type="rpm">
+  <name>NetworkManager</name>
+  <arch>x86_64</arch>
+  <version epoch="1" ver="1.54.4" rel="3.el9"/>
+  <checksum type="sha256" pkgid="YES">35ca25a1e8079baad3b550a235790a29dd6bb9ae7d5ac0101e2b6d5aae0ed838</checksum>
+  <size package="2484174" installed="6888009" archive="6902784"/>
+  <location href="Packages/NetworkManager-1.54.4-3.el9.x86_64.rpm"/>
+  <format>
+    <rpm:sourcerpm>NetworkManager-1.54.4-3.el9.src.rpm</rpm:sourcerpm>
+  </format>
+</package>
+<package type="rpm">
+  <name>tzdata</name>
+  <arch>noarch</arch>
+  <version epoch="0" ver="2026f" rel="1.el9_9"/>
+  <checksum type="sha256" pkgid="YES">4a8a20e43b9e34ed9d1506d00526f774d4d820cac58f4bfade6cb460a5c013a7</checksum>
+  <size package="512088" installed="1956420" archive="2241344"/>
+  <location xml:base="https://mirror.example.com/almalinux/9/BaseOS/x86_64/os/" href="Packages/tzdata-2026f-1.el9_9.noarch.rpm"/>
+  <format>
+    <rpm:sourcerpm>tzdata-2026f-1.el9_9.src.rpm</rpm:sourcerpm>
+  </format>
+</package>
+<package type="rpm">
+  <name>bash</name>
+  <arch>src</arch>
+  <version epoch="0" ver="5.1.8" rel="9.el9"/>
+  <location href="Packages/bash-5.1.8-9.el9.src.rpm"/>
+</package>
+</metadata>
