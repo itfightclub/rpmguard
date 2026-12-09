@@ -9,45 +9,69 @@ import (
 	"strings"
 )
 
+// commonNamespace is the default namespace of primary.xml. The root <metadata>
+// and each <package> must be in it; same-named elements from other namespaces
+// are not packages.
+const commonNamespace = "http://linux.duke.edu/metadata/common"
+
 // xmlPackage is the subset of a primary.xml <package> element that rpmguard
 // decodes. Everything else, including the large <format> block with file lists
-// and dependencies, is skipped by DecodeElement. Like repomd.go, the tags omit
-// the metadata namespace, so they match http://linux.duke.edu/metadata/common.
+// and dependencies, is skipped by DecodeElement. Child tags omit the namespace,
+// like repomd.go.
+//
+// Every field is a slice so that a repeated element is detected instead of the
+// last one silently winning: real metadata has exactly one of each.
 type xmlPackage struct {
-	Name    string `xml:"name"`
-	Arch    string `xml:"arch"`
-	Version struct {
-		Epoch string `xml:"epoch,attr"`
-		Ver   string `xml:"ver,attr"`
-		Rel   string `xml:"rel,attr"`
-	} `xml:"version"`
-	Checksum struct {
-		Type  string `xml:"type,attr"`
-		Value string `xml:",chardata"`
-	} `xml:"checksum"`
-	Size struct {
-		// A string, not int64, so a missing attribute ("" -> size unknown) can be
-		// told apart from an invalid one (an error).
-		Package string `xml:"package,attr"`
-	} `xml:"size"`
-	Location struct {
-		Href string `xml:"href,attr"`
-		// The "xml:" prefix always maps to this namespace, so this is how
-		// encoding/xml names the xml:base attribute.
-		Base string `xml:"http://www.w3.org/XML/1998/namespace base,attr"`
-	} `xml:"location"`
+	Name     []string      `xml:"name"`
+	Arch     []string      `xml:"arch"`
+	Version  []xmlVersion  `xml:"version"`
+	Checksum []xmlChecksum `xml:"checksum"`
+	Size     []xmlSize     `xml:"size"`
+	Location []xmlLocation `xml:"location"`
+}
+
+type xmlVersion struct {
+	Epoch string `xml:"epoch,attr"`
+	Ver   string `xml:"ver,attr"`
+	Rel   string `xml:"rel,attr"`
+}
+
+type xmlChecksum struct {
+	Type  string `xml:"type,attr"`
+	Value string `xml:",chardata"`
+}
+
+type xmlSize struct {
+	// A string, not int64, so a missing attribute ("" -> size unknown) can be
+	// told apart from an invalid one (an error).
+	Package string `xml:"package,attr"`
+}
+
+type xmlLocation struct {
+	Href string `xml:"href,attr"`
+	// The "xml:" prefix always maps to this namespace, so this is how
+	// encoding/xml names the xml:base attribute.
+	Base string `xml:"http://www.w3.org/XML/1998/namespace base,attr"`
 }
 
 // ReadPackages streams the <package> entries of primary metadata (already
 // decompressed) and calls visit once per package, in document order. It holds
 // one package at a time, so memory use doesn't grow with the repository.
 //
-// It stops at, and returns, the first error from visit unchanged. Malformed or
-// truncated XML (including an empty body), a root element other than
-// <metadata>, a package without <location href>, or an invalid size is also an
-// error: a cut-off download must never look like a shorter package list.
+// It stops at, and returns, the first error from visit unchanged. These are also
+// errors, because a broken or cut-off download must never look like a valid,
+// shorter package list:
+//   - malformed or truncated XML, including an empty body;
+//   - a root element other than <metadata> in the primary namespace;
+//   - a non-UTF-8 encoding;
+//   - a package without exactly one name, arch, version (ver and rel) and
+//     <location href>, with a repeated element, or with an invalid size.
 func ReadPackages(r io.Reader, visit func(Package) error) error {
 	dec := xml.NewDecoder(r)
+	// Called only when the XML declares a non-UTF-8 encoding.
+	dec.CharsetReader = func(label string, _ io.Reader) (io.Reader, error) {
+		return nil, fmt.Errorf("unsupported encoding %q: primary metadata must be UTF-8", label)
+	}
 	n := 0           // packages seen, for error messages
 	sawRoot := false // an empty or cut-off file may have no root element at all
 
@@ -69,14 +93,15 @@ func ReadPackages(r io.Reader, visit func(Package) error) error {
 		}
 		if !sawRoot {
 			// An error page or the wrong file must not look like an empty repository.
-			if start.Name.Local != "metadata" {
-				return fmt.Errorf("not primary metadata: root element is <%s>, want <metadata>", start.Name.Local)
+			if start.Name.Local != "metadata" || start.Name.Space != commonNamespace {
+				return fmt.Errorf("not primary metadata: root element is <%s> in namespace %q, want <metadata> in %q",
+					start.Name.Local, start.Name.Space, commonNamespace)
 			}
 			sawRoot = true
 			continue
 		}
-		if start.Name.Local != "package" {
-			continue
+		if start.Name.Local != "package" || start.Name.Space != commonNamespace {
+			continue // unknown or foreign elements are ignored
 		}
 		n++
 
@@ -98,43 +123,76 @@ func ReadPackages(r io.Reader, visit func(Package) error) error {
 }
 
 func (xp xmlPackage) toPackage() (Package, error) {
-	if xp.Location.Href == "" {
+	for _, c := range []struct {
+		elem  string
+		count int
+	}{
+		{"name", len(xp.Name)}, {"arch", len(xp.Arch)}, {"version", len(xp.Version)},
+		{"checksum", len(xp.Checksum)}, {"size", len(xp.Size)}, {"location", len(xp.Location)},
+	} {
+		if c.count > 1 {
+			return Package{}, fmt.Errorf("%d <%s> elements, want at most one", c.count, c.elem)
+		}
+	}
+
+	if len(xp.Location) == 0 || xp.Location[0].Href == "" {
 		return Package{}, errors.New("no <location href>")
 	}
+	loc := xp.Location[0]
+
+	// Every RPM has a name, version and release; createrepo_c always writes them
+	// and the arch. The epoch is optional.
+	if len(xp.Name) == 0 || strings.TrimSpace(xp.Name[0]) == "" {
+		return Package{}, errors.New("no <name>")
+	}
+	if len(xp.Arch) == 0 || strings.TrimSpace(xp.Arch[0]) == "" {
+		return Package{}, errors.New("no <arch>")
+	}
+	if len(xp.Version) == 0 || xp.Version[0].Ver == "" || xp.Version[0].Rel == "" {
+		return Package{}, errors.New("no <version ver rel>")
+	}
+	v := xp.Version[0]
 
 	size := int64(-1) // no size in the metadata: reported as "size unknown"
-	if s := xp.Size.Package; s != "" {
-		v, err := strconv.ParseInt(s, 10, 64)
-		if err != nil || v < 0 {
+	if len(xp.Size) == 1 && xp.Size[0].Package != "" {
+		s := xp.Size[0].Package
+		parsed, err := strconv.ParseInt(s, 10, 64)
+		if err != nil || parsed < 0 {
 			return Package{}, fmt.Errorf("invalid <size package=%q>", s)
 		}
-		size = v
+		size = parsed
 	}
 
-	checksum := strings.TrimSpace(xp.Checksum.Value)
-	checksumType := ""
-	if checksum != "" {
-		checksumType = xp.Checksum.Type
+	checksum, checksumType := "", ""
+	if len(xp.Checksum) == 1 {
+		checksum = strings.TrimSpace(xp.Checksum[0].Value)
+		if checksum != "" {
+			checksumType = xp.Checksum[0].Type
+		}
 	}
 
 	return Package{
-		Name:         xp.Name,
-		Arch:         xp.Arch,
-		Epoch:        xp.Version.Epoch,
-		Version:      xp.Version.Ver,
-		Release:      xp.Version.Rel,
-		Path:         xp.Location.Href,
-		Base:         xp.Location.Base,
+		Name:         strings.TrimSpace(xp.Name[0]),
+		Arch:         strings.TrimSpace(xp.Arch[0]),
+		Epoch:        v.Epoch,
+		Version:      v.Ver,
+		Release:      v.Rel,
+		Path:         loc.Href,
+		Base:         loc.Base,
 		Size:         size,
 		Checksum:     checksum,
 		ChecksumType: checksumType,
 	}, nil
 }
 
-// describe names a package in an error message, even if its metadata is incomplete.
+// describe identifies a package in an error message, even when its metadata is
+// incomplete: by name if it has one, else by location.
 func (xp xmlPackage) describe() string {
-	if xp.Name == "" {
-		return "unnamed"
+	if len(xp.Name) > 0 && strings.TrimSpace(xp.Name[0]) != "" {
+		return strings.TrimSpace(xp.Name[0])
 	}
-	return xp.Name
+	if len(xp.Location) > 0 && xp.Location[0].Href != "" {
+		return xp.Location[0].Href
+	}
+	return "unnamed"
 }

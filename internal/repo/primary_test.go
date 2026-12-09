@@ -160,7 +160,7 @@ func TestReadPackagesVisitErrorStops(t *testing.T) {
 
 func TestReadPackagesMissingHref(t *testing.T) {
 	const xml = `<metadata xmlns="http://linux.duke.edu/metadata/common">
-  <package type="rpm"><name>nohref</name><size package="10"/><location/></package>
+  <package type="rpm"><name>nohref</name><arch>noarch</arch><version epoch="0" ver="1" rel="1"/><size package="10"/><location/></package>
 </metadata>`
 	got, err := collect(t, xml)
 	if err == nil {
@@ -176,7 +176,7 @@ func TestReadPackagesMissingHref(t *testing.T) {
 
 func TestReadPackagesInvalidSize(t *testing.T) {
 	const xml = `<metadata xmlns="http://linux.duke.edu/metadata/common">
-  <package type="rpm"><name>badsize</name><size package="12x"/><location href="Packages/b.rpm"/></package>
+  <package type="rpm"><name>badsize</name><arch>noarch</arch><version epoch="0" ver="1" rel="1"/><size package="12x"/><location href="Packages/b.rpm"/></package>
 </metadata>`
 	_, err := collect(t, xml)
 	if err == nil {
@@ -191,7 +191,7 @@ func TestReadPackagesInvalidSize(t *testing.T) {
 // list; packages read before the cut are still visited.
 func TestReadPackagesTruncated(t *testing.T) {
 	const xml = `<metadata xmlns="http://linux.duke.edu/metadata/common">
-  <package type="rpm"><name>a</name><size package="1"/><location href="Packages/a.rpm"/></package>
+  <package type="rpm"><name>a</name><arch>noarch</arch><version epoch="0" ver="1" rel="1"/><size package="1"/><location href="Packages/a.rpm"/></package>
   <package type="rpm"><name>b</name><size pack`
 	got, err := collect(t, xml)
 	if err == nil {
@@ -206,7 +206,7 @@ func TestReadPackagesTruncated(t *testing.T) {
 // unclosed <metadata>: still an error.
 func TestReadPackagesTruncatedBetweenPackages(t *testing.T) {
 	const xml = `<metadata xmlns="http://linux.duke.edu/metadata/common">
-  <package type="rpm"><name>a</name><size package="1"/><location href="Packages/a.rpm"/></package>
+  <package type="rpm"><name>a</name><arch>noarch</arch><version epoch="0" ver="1" rel="1"/><size package="1"/><location href="Packages/a.rpm"/></package>
 `
 	got, err := collect(t, xml)
 	if err == nil {
@@ -244,5 +244,125 @@ func TestReadPackagesWrongRootElement(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "html") {
 		t.Errorf("err = %q, want it to name the unexpected root element", err)
+	}
+}
+
+// More than one <checksum> or <location> in a package means broken metadata; the
+// last one must not silently win (a checksum could end up with the wrong type).
+func TestReadPackagesRepeatedElements(t *testing.T) {
+	for _, dup := range []string{
+		`<checksum type="sha256">AAA</checksum><checksum>BBB</checksum>`,
+		`<location href="Packages/a.rpm"/><location href="Packages/b.rpm"/>`,
+		`<size package="1"/><size package="2"/>`,
+		`<version epoch="0" ver="1" rel="1"/><version epoch="0" ver="2" rel="1"/>`,
+	} {
+		xml := `<metadata xmlns="http://linux.duke.edu/metadata/common"><package type="rpm">
+  <name>dup</name><arch>noarch</arch><version epoch="0" ver="1" rel="1"/>
+  <size package="1"/><location href="Packages/a.rpm"/>` + dup + `</package></metadata>`
+		// The base element is also present, so each case has at least two of one kind.
+		_, err := collect(t, xml)
+		if err == nil {
+			t.Errorf("%s: got nil error, want an error for the repeated element", dup)
+			continue
+		}
+		if !strings.Contains(err.Error(), "dup") {
+			t.Errorf("%s: err = %q, want it to name the package %q", dup, err, "dup")
+		}
+	}
+}
+
+// Only <package> in the primary metadata namespace is a package; an element from
+// another namespace that happens to be called "package" is ignored.
+func TestReadPackagesForeignNamespaceIgnored(t *testing.T) {
+	const xml = `<metadata xmlns="http://linux.duke.edu/metadata/common" xmlns:x="urn:example:other">
+  <x:package><location href="evil.rpm"/></x:package>
+  <package type="rpm"><name>a</name><arch>noarch</arch><version epoch="0" ver="1" rel="1"/>
+    <size package="1"/><location href="Packages/a.rpm"/></package>
+</metadata>`
+	got, err := collect(t, xml)
+	if err != nil {
+		t.Fatalf("ReadPackages: %v", err)
+	}
+	if len(got) != 1 || got[0].Path != "Packages/a.rpm" {
+		t.Errorf("visited %v, want only Packages/a.rpm", got)
+	}
+}
+
+func TestReadPackagesWrongRootNamespace(t *testing.T) {
+	_, err := collect(t, `<metadata xmlns="urn:example:other"></metadata>`)
+	if err == nil {
+		t.Fatal("ReadPackages: got nil error for <metadata> in the wrong namespace")
+	}
+}
+
+// Name, arch, version and release are required: every RPM has them and
+// createrepo_c always writes them. Epoch is optional.
+func TestReadPackagesRequiredFields(t *testing.T) {
+	full := map[string]string{
+		"name":    `<name>req</name>`,
+		"arch":    `<arch>noarch</arch>`,
+		"version": `<version epoch="0" ver="1" rel="1"/>`,
+	}
+	for _, missing := range []string{"name", "arch", "version", "ver", "rel"} {
+		parts := ""
+		for _, k := range []string{"name", "arch", "version"} {
+			if k == missing {
+				continue
+			}
+			parts += full[k]
+		}
+		switch missing {
+		case "ver":
+			parts = `<name>req</name><arch>noarch</arch><version epoch="0" rel="1"/>`
+		case "rel":
+			parts = `<name>req</name><arch>noarch</arch><version epoch="0" ver="1"/>`
+		}
+		xml := `<metadata xmlns="http://linux.duke.edu/metadata/common"><package type="rpm">` + parts +
+			`<size package="1"/><location href="Packages/req.rpm"/></package></metadata>`
+		_, err := collect(t, xml)
+		if err == nil {
+			t.Errorf("missing %s: got nil error", missing)
+			continue
+		}
+		// Without a name, the error must still identify the package, by its href.
+		if want := "req"; !strings.Contains(err.Error(), want) {
+			t.Errorf("missing %s: err = %q, want it to identify the package", missing, err)
+		}
+	}
+
+	noEpoch := `<metadata xmlns="http://linux.duke.edu/metadata/common"><package type="rpm">
+  <name>e</name><arch>noarch</arch><version ver="1" rel="1"/><size package="1"/><location href="Packages/e.rpm"/>
+</package></metadata>`
+	got, err := collect(t, noEpoch)
+	if err != nil {
+		t.Fatalf("package without epoch: %v", err)
+	}
+	if got[0].NEVRA() != "e-1-1.noarch" {
+		t.Errorf("NEVRA() = %q, want %q", got[0].NEVRA(), "e-1-1.noarch")
+	}
+}
+
+// A leading "+" never appears in real repositories but is unambiguous; it is
+// accepted on purpose rather than by accident.
+func TestReadPackagesSizeWithPlusSign(t *testing.T) {
+	got, err := collect(t, `<metadata xmlns="http://linux.duke.edu/metadata/common"><package type="rpm">
+  <name>p</name><arch>noarch</arch><version epoch="0" ver="1" rel="1"/><size package="+5"/><location href="Packages/p.rpm"/>
+</package></metadata>`)
+	if err != nil {
+		t.Fatalf("ReadPackages: %v", err)
+	}
+	if got[0].Size != 5 {
+		t.Errorf("Size = %d, want 5", got[0].Size)
+	}
+}
+
+// createrepo_c always writes UTF-8; anything else fails with a message a user can act on.
+func TestReadPackagesNonUTF8(t *testing.T) {
+	_, err := collect(t, `<?xml version="1.0" encoding="ISO-8859-1"?><metadata xmlns="http://linux.duke.edu/metadata/common"></metadata>`)
+	if err == nil {
+		t.Fatal("ReadPackages: got nil error for ISO-8859-1 metadata")
+	}
+	if !strings.Contains(err.Error(), "must be UTF-8") {
+		t.Errorf("err = %q, want a message saying the metadata must be UTF-8", err)
 	}
 }
