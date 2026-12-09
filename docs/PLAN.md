@@ -188,6 +188,19 @@ metrics (`-metrics` text exposition, or a `serve` mode), scheduled checks around
 package (spec file), a container image, a GitHub Action, package checksum verification (download mode),
 metalink/mirrorlist support, and comparing a mirror against an upstream reference.
 
+Added 2026-12-09 after discussing M1 with the author:
+
+- **Multi-repo config file** passed with a flag: a list of repos, each with its own URL or path, backend type and
+  settings (auth, concurrency). JSON needs no dependency; YAML would need one (ask first). v0.1 prepares for it by
+  having `run()` take a single repo setting, so that multi-repo becomes a loop.
+- **Listing-based backends**: fetch one inventory per repo instead of a HEAD per package. Artifactory (File List API
+  or AQL, with sha256, so checksums are checked without downloads; must know whether a repo is local, remote or
+  virtual, because absence from a remote repo's listing means "not cached", not "missing"), S3 (`ListObjectsV2`),
+  Pulp. Each is a new backend file behind the existing `Checker` interface. Needs an ADR on holding the inventory
+  in memory.
+- **Dependency closure** (do all dependencies resolve across repos?) is a different job, done by `dnf repoclosure`,
+  and is out of scope unless the author decides otherwise.
+
 ## Decisions (from your answers below)
 
 - **D1** Add `github.com/klauspost/compress` (zstd) and `github.com/ulikunitz/xz`: approved. These are the only new
