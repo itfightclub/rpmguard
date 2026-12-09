@@ -5,7 +5,8 @@
       "Bash(go vet *)",
       "Bash(go test *)",
       "Bash(go version)",
-      "Bash(go env *)",
+      "Bash(go env)",
+      "Bash(go env GO*)",
       "Bash(go list *)",
       "Bash(gofmt *)",
       "Bash(golangci-lint run *)",
@@ -44,6 +45,12 @@
       {
         "matcher": "Bash",
         "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/block-push-tag.sh\"",
+            "timeout": 10,
+            "statusMessage": "Checking for git push/tag"
+          },
           {
             "type": "command",
             "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/vet-before-commit.sh\"",

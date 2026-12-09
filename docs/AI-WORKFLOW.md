@@ -73,8 +73,10 @@ happened to each:
    failed open on bad input*: reproduced, then fixed (broader regex, exit 2 when input can't be parsed) and
    retested: 6 commit variants blocked, 3 non-commits allowed.
 4. *The deny rules for `git push`/`git tag` are prefix matches, so `git -C . push` gets past them; `go env *` allows
-   `go env -w`*: true. **Left for the author**, because it changes the guardrails/permissions. Until then, the
-   deny list is best-effort, not a boundary.
+   `go env -w`*: true. Left for the author, because it changes the guardrails/permissions. **The author approved
+   the fix:** a PreToolUse hook (`block-push-tag.sh`) blocks every spelling of `git push`/`git tag` (tested:
+   8 forms blocked, 4 look-alikes allowed, bad input blocked), and `go env *` was narrowed to `go env` and
+   `go env GO*`.
 5. *CLAUDE.md listed `-update` and the integration command as if they worked, and said the README holds the exit
    codes*: reproduced (`flag provided but not defined: -update`; README has no table). Marked as planned.
 6. *CI*: no go.sum yet, so the setup-go cache may warn; arm64 runners are free only on public repos; the action

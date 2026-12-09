@@ -57,8 +57,10 @@ plus golangci-lint v2.16.0 (a container started before 2026-12-09 still has Go 1
   EPEL) or `example.com`. No employer code, internal hostnames, configs or names, anywhere.
 - **No network in unit tests.** Use `httptest` (and `internal/testrepo` once it exists, M2-M4). Real mirrors only in the opt-in
   `integration` build tag, with `-limit` to stay polite.
-- **Never push, tag or publish a release** without the user's explicit go-ahead (also denied in
-  `.claude/settings.json`). The user pushes from their Windows checkout.
+- **Never push, tag or publish a release** without the user's explicit go-ahead. Enforced for Claude by deny rules
+  in `.claude/settings.json` and by `.claude/hooks/block-push-tag.sh`, which also catches `git -C . push`,
+  `git -c k=v push`, `/usr/bin/git tag` and chains. It errs on the safe side: even `git tag -l` is blocked. The hooks
+  only apply to Claude's commands; the author pushes from their own terminal.
 - Don't rewrite or delete the author's work without asking; say why a change is needed.
 
 ## Architecture
@@ -122,4 +124,4 @@ or `.xml.zst` in real repos) -> open/fetch it, verify its checksum while streami
   but there is no changelog config yet. No `gh` or credentials in the container, by the author's choice.
 - `.gitattributes` forces LF; the host is Windows, so don't reintroduce CRLF.
 - Claude Code hooks (`.claude/hooks/`): Go files are formatted after each edit; `go vet` runs before `git commit`
-  and blocks it on failure.
+  and blocks it on failure; any `git push` / `git tag` is blocked.
