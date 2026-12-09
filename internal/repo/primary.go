@@ -43,15 +43,20 @@ type xmlPackage struct {
 // one package at a time, so memory use doesn't grow with the repository.
 //
 // It stops at, and returns, the first error from visit unchanged. Malformed or
-// truncated XML, a package without <location href>, or an invalid size is also
-// an error: a cut-off download must never look like a shorter package list.
+// truncated XML (including an empty body), a root element other than
+// <metadata>, a package without <location href>, or an invalid size is also an
+// error: a cut-off download must never look like a shorter package list.
 func ReadPackages(r io.Reader, visit func(Package) error) error {
 	dec := xml.NewDecoder(r)
-	n := 0 // packages seen, for error messages
+	n := 0           // packages seen, for error messages
+	sawRoot := false // an empty or cut-off file may have no root element at all
 
 	for {
 		tok, err := dec.Token()
 		if errors.Is(err, io.EOF) {
+			if !sawRoot {
+				return errors.New("no <metadata> element: empty or truncated primary metadata")
+			}
 			return nil
 		}
 		if err != nil {
@@ -59,7 +64,18 @@ func ReadPackages(r io.Reader, visit func(Package) error) error {
 		}
 
 		start, ok := tok.(xml.StartElement)
-		if !ok || start.Name.Local != "package" {
+		if !ok {
+			continue
+		}
+		if !sawRoot {
+			// An error page or the wrong file must not look like an empty repository.
+			if start.Name.Local != "metadata" {
+				return fmt.Errorf("not primary metadata: root element is <%s>, want <metadata>", start.Name.Local)
+			}
+			sawRoot = true
+			continue
+		}
+		if start.Name.Local != "package" {
 			continue
 		}
 		n++

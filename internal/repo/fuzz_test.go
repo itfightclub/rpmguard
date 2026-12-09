@@ -24,6 +24,17 @@ func FuzzReadPackages(f *testing.F) {
 	f.Add([]byte(`<metadata><package><location href="a.rpm"/></package>`))
 
 	f.Fuzz(func(t *testing.T, data []byte) {
+		ok := func(Package) error { return nil }
+
+		// A document that ends with </metadata> and parses must fail once its
+		// last byte is cut off: truncation never looks like success.
+		trimmed := bytes.TrimRight(data, " \t\r\n")
+		if bytes.HasSuffix(trimmed, []byte("</metadata>")) && ReadPackages(bytes.NewReader(data), ok) == nil {
+			if ReadPackages(bytes.NewReader(trimmed[:len(trimmed)-1]), ok) == nil {
+				t.Errorf("truncated input parsed without error: %q", trimmed[:len(trimmed)-1])
+			}
+		}
+
 		_ = ReadPackages(bytes.NewReader(data), func(p Package) error {
 			if p.Path == "" {
 				t.Errorf("visited a package with an empty Path: %+v", p)

@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"strings"
@@ -207,7 +208,41 @@ func TestReadPackagesTruncatedBetweenPackages(t *testing.T) {
 	const xml = `<metadata xmlns="http://linux.duke.edu/metadata/common">
   <package type="rpm"><name>a</name><size package="1"/><location href="Packages/a.rpm"/></package>
 `
-	if _, err := collect(t, xml); err == nil {
+	got, err := collect(t, xml)
+	if err == nil {
 		t.Fatal("ReadPackages: got nil error for metadata without a closing </metadata>")
+	}
+	if len(got) != 1 || got[0].Name != "a" {
+		t.Errorf("visited %v, want just package a", got)
+	}
+}
+
+// Every cut-off version of a valid file must be an error, including cuts before
+// the root element (an empty body, just the <?xml?> line or a comment), which
+// otherwise look like a valid repository with no packages.
+func TestReadPackagesEveryPrefixIsAnError(t *testing.T) {
+	b, err := os.ReadFile("testdata/primary.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	end := strings.LastIndex(string(b), "</metadata>") + len("</metadata>")
+	for i := 0; i < end; i++ {
+		if err := ReadPackages(bytes.NewReader(b[:i]), func(Package) error { return nil }); err == nil {
+			t.Errorf("first %d of %d bytes: got nil error, want an error", i, end)
+		}
+	}
+	if err := ReadPackages(bytes.NewReader(b), func(Package) error { return nil }); err != nil {
+		t.Errorf("complete file: %v", err)
+	}
+}
+
+// A mirror that answers with an error page must not look like an empty repository.
+func TestReadPackagesWrongRootElement(t *testing.T) {
+	_, err := collect(t, `<html><body><h1>404 Not Found</h1></body></html>`)
+	if err == nil {
+		t.Fatal("ReadPackages: got nil error for an HTML page")
+	}
+	if !strings.Contains(err.Error(), "html") {
+		t.Errorf("err = %q, want it to name the unexpected root element", err)
 	}
 }
