@@ -116,3 +116,61 @@ happened to each:
   reviewer predicted didn't happen.
 - *Small AI mistake:* the script Claude used to watch the CI run had a Python quoting error, so the watch reported
   "failed" even though CI passed. Caught by reading the output instead of trusting the exit status.
+
+---
+
+## 2026-12-09: M1, primary.xml parsing  (Claude Opus 5.5)
+
+**Asked:** implement `ReadPackages` (stream `<package>` entries, `xml:base`, fuzz tests), tests first.
+
+**Planned:** before coding, Claude listed four design questions and the author decided them (below). Claude
+looked at the real AlmaLinux 9 BaseOS primary.xml (1,661 packages) to get the structure right, then built a
+4-package fixture from it, documenting which entries are real and which were edited.
+
+**Built:** `2265140..bec6b05`. Fixture + 9 tests → `feat(repo)` → fuzz tests → two `fix(repo)` commits after the
+review → doc updates (ADR 0001 note, `xml:base` policy, ADR 0003 revision).
+
+**Tests first, honestly:** 7 of the 9 initial tests failed against the stub for the expected reasons. Two
+(`Empty`, `TruncatedBetweenPackages`) already passed, because the stub visits nothing and `encoding/xml` already
+rejects an unclosed root. They guard against regressions; they didn't drive the code.
+
+**AI got wrong, and how it was caught:**
+
+- **A real bug:** an empty body, a body cut off before the root element, or an HTML error page parsed as "OK, 0
+  packages", so a mirror serving a 404 page would have looked healthy. That breaks the project's core rule, and
+  Claude's own commit message ("malformed or truncated XML are errors") over-claimed. **Caught by the review
+  subagent**, which cut the fixture at every byte offset; Claude reproduced it (5 bad offsets of 2,511) before
+  fixing it, and the reproduction became a permanent test.
+- **Weak spots:** repeated `<checksum>`/`<location>` were merged silently (a checksum value could end up with
+  the wrong type), and `<package>` was matched by local name in any namespace. Caught by the review; fixed after
+  the author decided.
+- **Dead code:** a constant meant for the `xml:base` struct tag, which Go can't use there. Caught by lint
+  (`unused`) before the first commit.
+- **Overstated fuzzing:** the reviewer suggested a fuzz property that "would have found" the bug. As written, it
+  only checks cutting the last byte of a document, so it would not have caught a cut before the root element.
+  The every-prefix unit test is what covers that, and that's how it's recorded here.
+- **Tests that would have lost their meaning:** making name/arch/version required would have left older tests
+  failing, or passing, for the wrong reason (e.g. the invalid-size test). Their fixtures were completed first.
+
+**Verified beyond unit tests:** throwaway (not committed) tests parsed the full AlmaLinux 9 BaseOS file after
+each change: 1,661 packages, 2 MiB peak heap. Fuzzing: about 4.4M + 0.45M inputs over several runs, no failures.
+
+**Review pass:** a fresh general-purpose subagent. Findings: 1 bug (above, fixed), 2 risks (repeated elements,
+namespaces: fixed), 1 risk deferred to M4 (`xml:base` can point anywhere: policy recorded in the plan), and nits
+(weak tests strengthened; size `+5`, missing version, non-UTF-8, memory per text node: decided as below).
+
+**Author decided:**
+
+- `Package` gets name, arch, epoch/version/release and `NEVRA()` (rpm -q style: a zero epoch is left out).
+- Missing `<size>`: size unknown, shown as a warning, not a failure. Missing `href`: error naming the package.
+- Read every `<package>`, whatever its type. rpmguard checks files, not dependency closure; that's
+  `dnf repoclosure`'s job.
+- Repeated elements and foreign namespaces: errors / ignored, as above. Name, arch and version are required,
+  because every RPM has them. The epoch is optional. Size `+5` stays accepted (unambiguous, never seen in real
+  repos). Non-UTF-8 fails with a clear message.
+- `xml:base`: follow it over http/https by default; stricter policies per repo in the future config file.
+- **Responsible load** (raised by the author during the review): concurrency 3 (dnf's default), ceiling 32 with an
+  override flag, per-host rate limit of 10 requests/second (`unlimited` only when given explicitly), back off on
+  429/503, stop calling a host after 20 consecutive failures (its packages become "could not check", exit 3),
+  per-repo limits under a global budget later. ADR 0003 was rewritten before any of it was implemented.
+- Later milestones added: multi-repo config file, listing-based backends (Artifactory API, S3, Pulp).
