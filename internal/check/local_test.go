@@ -126,6 +126,17 @@ func TestLocalUnsafePath(t *testing.T) {
 	}
 }
 
+// A file whose name really contains "%" is refused, not decoded: decoding
+// would stat litA.rpm and report a present package as Missing (M3 review).
+func TestLocalPercentInName(t *testing.T) {
+	root := t.TempDir()
+	writeRPM(t, root, "Packages/lit%41.rpm", 100)
+	r := check(t, &LocalChecker{Root: root}, pkg("Packages/lit%41.rpm", 100))
+	if r.Status != Error || !errors.Is(r.Err, source.ErrUnsafePath) {
+		t.Errorf("Status = %v, Err = %v; want %v wrapping ErrUnsafePath", r.Status, r.Err, Error)
+	}
+}
+
 func TestLocalSymlinkEscape(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symlinks need extra privileges on Windows")

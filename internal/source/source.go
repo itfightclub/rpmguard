@@ -110,8 +110,8 @@ func newURL(repo string, u *url.URL, opt Options) (Source, error) {
 
 // ParseHref checks that href is a plain relative path inside the repository
 // and returns it parsed. It refuses absolute URLs, "//host" references,
-// absolute paths, any ".." segment (even percent-encoded), double
-// percent-encoding, backslashes, queries and fragments.
+// absolute paths, any ".." segment, any "%", backslashes, queries and
+// fragments.
 //
 // Every href taken from metadata goes through it before it reaches the disk
 // or the network: in the sources here and in the package checkers
@@ -124,13 +124,24 @@ func ParseHref(href string) (*url.URL, error) {
 	if strings.Contains(href, `\`) {
 		return nil, bad("contains a backslash")
 	}
+	// No "%" at all. Metadata hrefs are plain paths (createrepo_c doesn't
+	// percent-encode them; 55,000+ real AlmaLinux and EPEL hrefs contain
+	// none), so decoding would check a different file than the one named:
+	// "lit%41.rpm" would become "litA.rpm" and a present package could read
+	// as missing. Refusing it also rules out encoded ".." and double
+	// encoding. With no "%", url.Parse decodes nothing: Path == the href.
+	if strings.Contains(href, "%") {
+		return nil, bad(`contains "%" (percent-encoding is not supported in metadata paths)`)
+	}
 	u, err := url.Parse(href)
 	if err != nil {
 		return nil, bad("is not a valid URL path")
 	}
 	switch {
-	case u.Scheme != "" || u.Host != "" || u.User != nil || u.Opaque != "":
-		return nil, bad("is not relative to the repository")
+	case u.Scheme != "":
+		return nil, bad(fmt.Sprintf("starts with %q, which reads as a URL scheme", u.Scheme+":"))
+	case u.Host != "" || u.User != nil || u.Opaque != "":
+		return nil, bad("points to another host")
 	case u.RawQuery != "" || u.ForceQuery || u.Fragment != "":
 		return nil, bad("has a query or fragment")
 	case strings.HasPrefix(u.Path, "/"):
@@ -138,17 +149,11 @@ func ParseHref(href string) (*url.URL, error) {
 	}
 	// Any ".." segment, even one that stays inside the root: os.OpenInRoot
 	// resolves "a/../x" per component while HTTP collapses it, so the two
-	// sources would disagree on whether the file exists. Path is already
-	// percent-decoded, so "%2e%2e" is caught here too.
+	// sources would disagree on whether the file exists.
 	for _, seg := range strings.Split(u.Path, "/") {
 		if seg == ".." {
 			return nil, bad(`contains a ".." segment`)
 		}
-	}
-	// "%25" is an encoded "%": after one decode the path still holds an
-	// escape, which a server that decodes twice could turn into "..".
-	if strings.Contains(u.Path, "%") {
-		return nil, bad("is percent-encoded twice")
 	}
 	// IsLocal also rejects, on Windows, drive letters and reserved names
 	// such as NUL.

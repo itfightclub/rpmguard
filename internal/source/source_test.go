@@ -35,6 +35,19 @@ var unsafeHrefs = []string{
 	"a/b/../../repodata/repomd.xml",
 	"repodata/../repodata/repomd.xml",
 	"a%252e%252e/x", // double-encoded: "%2e%2e" after one decode
+	// Any "%": decoding would check a different file than the one named
+	// (lit%41.rpm would become litA.rpm), and real metadata never encodes
+	// hrefs (M3 review).
+	"Packages/lit%41.rpm",
+	"Packages/a%20b.rpm",
+}
+
+// "bash:1.rpm" parses as scheme "bash"; the message should say so.
+func TestParseHrefSchemeMessage(t *testing.T) {
+	_, err := ParseHref("bash:1.rpm")
+	if err == nil || !strings.Contains(err.Error(), "URL scheme") {
+		t.Errorf("error = %v, want one mentioning a URL scheme", err)
+	}
 }
 
 func readAll(t *testing.T, s Source, href string) (string, error) {
