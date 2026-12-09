@@ -208,3 +208,32 @@ func TestDecompressHugeLimit(t *testing.T) {
 		t.Errorf("got %d bytes, want %d", len(got), len(plain))
 	}
 }
+
+// Leading whitespace longer than the 8-byte peek is still XML (M2 review).
+func TestDecompressLongLeadingWhitespace(t *testing.T) {
+	for name, in := range map[string]string{
+		"newlines":         strings.Repeat("\n", 9) + "<metadata/>",
+		"BOM, then spaces": "\xef\xbb\xbf     <metadata/>",
+		"only whitespace":  strings.Repeat(" ", 20),
+	} {
+		rc, err := Decompress(strings.NewReader(in), "repodata/x-primary.xml", 1<<10)
+		if err != nil {
+			t.Errorf("%s: Decompress error = %v, want nil", name, err)
+			continue
+		}
+		got, err := io.ReadAll(rc)
+		_ = rc.Close()
+		if err != nil || string(got) != in {
+			t.Errorf("%s: read %q, %v; want the input unchanged", name, got, err)
+		}
+	}
+	// Non-XML after the whitespace is caught by the parser instead.
+	rc, err := Decompress(strings.NewReader(strings.Repeat(" ", 9)+"PK\x03\x04"), "repodata/x-primary.xml", 1<<10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rc.Close()
+	if err := ReadPackages(rc, func(Package) error { return nil }); err == nil {
+		t.Error("ReadPackages on whitespace + zip bytes: error = nil, want an error")
+	}
+}

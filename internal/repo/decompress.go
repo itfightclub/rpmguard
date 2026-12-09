@@ -102,13 +102,13 @@ func formatFor(href string) (format, bool) {
 // checkMagic confirms the content looks like the format the suffix promised.
 func checkMagic(f format, head []byte) error {
 	if f.magic == nil {
-		// Uncompressed XML: optional UTF-8 BOM and whitespace, then '<'.
+		// Uncompressed XML: optional UTF-8 BOM and whitespace, then '<'. If
+		// the peek holds only BOM and whitespace (or nothing), the '<' may
+		// come later: let ReadPackages judge, it reports "empty or truncated"
+		// or a syntax error.
 		trimmed := bytes.TrimLeft(bytes.TrimPrefix(head, []byte("\xef\xbb\xbf")), " \t\r\n")
-		if len(trimmed) > 0 && trimmed[0] == '<' {
+		if len(trimmed) == 0 || trimmed[0] == '<' {
 			return nil
-		}
-		if len(head) == 0 {
-			return nil // empty: ReadPackages reports "empty or truncated"
 		}
 		return fmt.Errorf("content doesn't look like XML%s", looksLike(head))
 	}
