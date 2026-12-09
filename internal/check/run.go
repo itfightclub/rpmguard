@@ -23,7 +23,11 @@ import (
 // If produce fails, in-flight checks are cancelled, their results are still
 // emitted, and Run returns produce's error. If ctx is cancelled, Run stops
 // starting checks, emits the results of those in flight, and returns
-// ctx.Err(). Every goroutine Run starts has exited when it returns.
+// ctx.Err(). Every goroutine Run starts has exited when it returns,
+// including the one running produce.
+//
+// emit must not panic: the workers would be left blocked. A panic in a
+// checker crashes the program, as a bug should.
 func Run(ctx context.Context, produce func(visit func(repo.Package) error) error, c Checker, workers int, emit func(Result)) error {
 	if workers < 1 {
 		return fmt.Errorf("run: workers must be at least 1, got %d", workers)
@@ -34,10 +38,12 @@ func Run(ctx context.Context, produce func(visit func(repo.Package) error) error
 	jobs := make(chan repo.Package, workers)
 	results := make(chan Result, workers)
 
-	// The producer's error is read only after results is closed, which
-	// happens after jobs is closed, which happens after it is written.
+	// produceErr is read only after producerDone is closed, which happens
+	// after it is written.
 	var produceErr error
+	producerDone := make(chan struct{})
 	go func() {
+		defer close(producerDone)
 		defer close(jobs)
 		produceErr = produce(func(p repo.Package) error {
 			select {
@@ -71,6 +77,10 @@ func Run(ctx context.Context, produce func(visit func(repo.Package) error) error
 	for r := range results {
 		emit(r)
 	}
+	// Workers can quit before the producer does (after a cancel), so wait
+	// for it explicitly: the caller may close the reader produce reads from
+	// as soon as Run returns.
+	<-producerDone
 	if err := ctx.Err(); err != nil {
 		return err
 	}

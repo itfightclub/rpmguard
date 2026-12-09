@@ -131,8 +131,30 @@ func TestRunProduceError(t *testing.T) {
 	if !errors.Is(err, boom) {
 		t.Errorf("Run error = %v, want %v", err, boom)
 	}
-	if emitted > 10 {
-		t.Errorf("emitted %d results, want at most the 10 packages produced", emitted)
+	if n := int(f.calls.Load()); n > 10 || emitted != n {
+		t.Errorf("%d checks started, %d results emitted; want at most 10 started, and every started one emitted", n, emitted)
+	}
+}
+
+// Run must not return while produce is still running: the caller closes
+// the reader produce reads from as soon as Run returns (M4 review).
+func TestRunWaitsForProducer(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var finished atomic.Bool
+	produce := func(visit func(repo.Package) error) error {
+		// 3 packages for the workers, 3 queued: after the cancel each
+		// worker picks up a queued one, sees the cancel and quits early.
+		for i := range 6 {
+			_ = visit(pkg(fmt.Sprintf("p%d.rpm", i), 0))
+		}
+		cancel()
+		time.Sleep(200 * time.Millisecond) // e.g. still decoding the next package
+		finished.Store(true)
+		return ctx.Err()
+	}
+	_ = Run(ctx, produce, &fakeChecker{delay: time.Hour}, 3, func(Result) {})
+	if !finished.Load() {
+		t.Error("Run returned while produce was still running")
 	}
 }
 
