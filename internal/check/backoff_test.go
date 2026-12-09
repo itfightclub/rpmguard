@@ -52,10 +52,12 @@ func TestTooManyRequests(t *testing.T) {
 func TestRetryAfterForms(t *testing.T) {
 	now := newFakeClock().Now()
 	for value, want := range map[string]time.Duration{
-		"":        5 * time.Second,  // none: default pause
-		"0":       0,                // "now"
-		"3600":    60 * time.Second, // capped
-		"garbage": 5 * time.Second,
+		"":                     5 * time.Second,  // none: default pause
+		"0":                    0,                // "now"
+		"3600":                 60 * time.Second, // capped
+		"garbage":              5 * time.Second,
+		"10000000000":          60 * time.Second, // overflows time.Duration if multiplied first (M4 review)
+		"99999999999999999999": 5 * time.Second,  // not even an int: unreadable
 		now.Add(20 * time.Second).Format(http.TimeFormat): 20 * time.Second, // HTTP date
 		now.Add(-time.Hour).Format(http.TimeFormat):       0,                // in the past
 	} {

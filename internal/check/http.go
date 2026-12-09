@@ -190,7 +190,9 @@ func statusError(resp *http.Response) error {
 func (c *HTTPChecker) retryAfter(resp *http.Response) (pause time.Duration, ok bool) {
 	v := resp.Header.Get("Retry-After")
 	if secs, err := strconv.Atoi(v); err == nil && secs >= 0 {
-		pause, ok = time.Duration(secs)*time.Second, true
+		// Cap before multiplying: a huge value would overflow to a
+		// negative Duration and cancel the pause.
+		pause, ok = time.Duration(min(secs, int(maxPause/time.Second)))*time.Second, true
 	} else if t, err := http.ParseTime(v); err == nil {
 		pause, ok = max(0, t.Sub(c.clock.Now())), true
 	} else {
