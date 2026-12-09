@@ -174,3 +174,82 @@ namespaces: fixed), 1 risk deferred to M4 (`xml:base` can point anywhere: policy
   429/503, stop calling a host after 20 consecutive failures (its packages become "could not check", exit 3),
   per-repo limits under a global budget later. ADR 0003 was rewritten before any of it was implemented.
 - Later milestones added: multi-repo config file, listing-based backends (Artifactory API, S3, Pulp).
+
+## 2026-12-09: M2, sources, decompression, metadata verification  (Claude Opus 5.5)
+
+**Asked:** open metadata from a directory, `file://` or HTTP; decompress gzip, xz and zstd; verify the primary
+metadata's checksum. Before M2 started, the author also asked to switch the push/tag guardrail from "deny" to
+"ask", so they could approve a push instead of always doing it themselves.
+
+**Planned:** check the two approved libraries (versions, licences, transitive deps, cgo) in a scratch module
+before adding them. Write each piece tests-first: decompress, verifying reader, spool, source. One design question
+went to the author: verify while parsing, or verify first (below).
+
+**Built:** `ff5a7e9..` (see `git log`): `feat(repo)` decompress, verify and spool; `feat(source)`; ADR 0002
+update and ADR 0006; seven `fix:` commits after the review. Before that, outside the milestone: `35b634a`
+(guardrail to "ask") and `28d3cce`.
+
+**Tests first, honestly:** most new tests failed against stubs for the right reasons. Some passed against the stub
+because a stub that rejects everything or passes everything through also passes them: `Truncated`, `Corrupt`
+and `RequiresLimit` (decompress), `Match` and `ReadError` (verify), `BadInput` (spool), and three in `source`.
+They guard behaviour, but they didn't drive the code. Two of them were made stricter after the review.
+
+**AI got wrong, and how it was caught:**
+
+- **The guardrail hook blocked Claude's own work:** the first block hook matched "git push" in any command text,
+  including the hook's own test cases and commit messages. Claude worked around it at the time; with "ask", the
+  author approves instead.
+- **A gap during the hook rename:** settings briefly pointed at a script that didn't exist yet, and by default a
+  hook that can't start lets the command through. Caught by Claude while testing; fixed with `onFailure: block`.
+- **"The author gets a prompt" was never true in this session:** CLAUDE.md said each push/tag shows an approval
+  prompt. In auto mode an `ask` is refused without any prompt. Claude only asked about it afterwards; **the
+  author's "nothing came up"** confirmed it with a harmless `git tag -l`. The guardrail held (it failed closed),
+  and CLAUDE.md now says so.
+- **The same overflow twice:** with a `math.MaxInt64` limit, the "read one byte past the limit" check overflowed.
+  In decompress it panicked; in spool it silently returned an empty file and **skipped the checksum**. Claude
+  caught both while writing the code, and each got a test that fails without the guard (checked by removing it).
+- **Removed a check that had a second job:** a mutation test showed the `..` check in `parseHref` never decided
+  anything about escaping the root (`filepath.IsLocal` covers that), so Claude removed it as dead code. **The
+  review found its other job:** `a/b/../../repodata/x` stays inside the root, but a local repo reported it as
+  "not found" while HTTP found the file. Same metadata, different verdict. Restored, with a test across both
+  sources. Lesson: a passing mutation only shows that the tests didn't need the code, not that the code was useless.
+- **Dependency docs were slightly wrong:** ADR 0002 said "BSD-licensed"; one linked part of klauspost/compress
+  (vendored xxhash) is MIT. Caught by the dependency check, corrected.
+- **Lint catches:** an unused test helper; `nilerr` on "not a URL means a path", which was intended but read like a
+  bug, so it was restructured; `gosec` on `os.Stat` of the user's own `-repo` argument (annotated).
+
+**Verified beyond unit tests:** throwaway tests (never committed) ran the real AlmaLinux 9 (gz, 12.4 MB), EPEL 9
+(xz) and EPEL 10 (zst) primaries through spool → verify → decompress → parse: 1,661 / 26,838 / 26,111 packages.
+The size and checksum matched repomd in every case, the decompressed size equalled `<open-size>`, and no temp
+files were left. One live run against the AlmaLinux 9 mirror (2 requests). After the decoder cap, the real files
+were checked again: they declare 8 MiB (xz) and 4 MiB (zstd) windows, well under the 64 MiB cap.
+
+**Review pass:** a fresh general-purpose subagent. It found 7 problems; all fixed, each with a test that
+failed first:
+
+1. A FIFO in a local repo hung `Open` forever; the context couldn't stop it.
+2. The `..` inconsistency above.
+3. Uncompressed XML with more than 8 bytes of leading whitespace was called "not XML".
+4. A tiny xz/zstd file could make the decoder allocate up to 512 MiB, whatever the output limit.
+5. A panic while spooling leaked the temp file handle (on Windows, the file).
+6. A mistyped `-repo` directory would have read as a missing `repomd.xml` (exit 1, not 2).
+7. Double-encoded dots (`%252e`) passed the href check.
+
+Smaller items were fixed: odd `file:` URLs, a nil-URL panic in `String()`, weaker tests made stricter, and a new
+test that a cut-off download is a read error. Deferred: two `ErrTooLarge` sentinels (to M5, with the exit-code
+mapping); redirects (below). Claude reproduced findings 2 and 3 before triage, and every fix started with a
+test that failed (the FIFO test, for example, timed out after 2 s).
+
+**Author decided:**
+
+- Push/tag: "ask" instead of "deny", and Claude may show commit messages inline instead of writing them to a file.
+- Verify first (ADR 0006): spool the compressed primary to a temp file, check its exact size and checksum, then
+  decompress and parse. Temp files must always be cleaned up.
+- md5 checksums are refused. Repo URLs with credentials, a query or a fragment are refused (credentials will come
+  from the config file or the environment, never the URL).
+- Redirects (including to other hosts) are followed for now; which hosts rpmguard may talk to (redirects and
+  `xml:base`) is decided together in M4. Recorded in ADR 0006.
+- All review findings fixed as listed.
+
+**Still open from M2:** the decompressed size is only capped at `<open-size>`, not required to equal it; that
+goes in with the pipeline in M5.

@@ -37,6 +37,10 @@ Windows doesn't allow that, so there `Close` removes it; every error path closes
   catch a decompressor bug. Not yet done: the run should also require the decompressed size to equal `<open-size>`
   (at present it is only a cap).
 
+- **Redirects** (M2 review): `HTTPSource` follows the HTTP client's redirect policy, including to other hosts,
+  which mirror redirectors rely on. The "stays under the base URL" check therefore covers the first request only.
+  Which hosts rpmguard may talk to (redirect targets and `xml:base`) is decided together in M4.
+
 ## Alternatives considered
 
 - **Verify while parsing** (stream through a hashing reader): no temporary file, but packages are checked before the
