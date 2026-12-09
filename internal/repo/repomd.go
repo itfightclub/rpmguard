@@ -1,0 +1,55 @@
+package repo
+
+import (
+	"encoding/xml"
+	"io"
+)
+
+// Read repodata/repomd.xml and find the primary metadata location.
+// Only the subset of the document rpmguard needs is decoded; unknown
+// elements (open-checksum, timestamp, open-size, ...) are ignored.
+//
+// Struct tags omit the namespace, so encoding/xml matches these elements in
+// any namespace, including the default http://linux.duke.edu/metadata/repo.
+
+type Repomd struct {
+	XMLName  xml.Name `xml:"repomd"`
+	Revision string   `xml:"revision"`
+	Data     []Data   `xml:"data"`
+}
+
+// Data is one <data> entry, such as primary, filelists or other.
+type Data struct {
+	Type     string   `xml:"type,attr"`
+	Checksum Checksum `xml:"checksum"`
+	Location Location `xml:"location"`
+	Size     int64    `xml:"size"`
+}
+
+type Checksum struct {
+	Type  string `xml:"type,attr"`
+	Value string `xml:",chardata"`
+}
+
+// Location.Href is relative to the repository root, e.g.
+// "repodata/<hash>-primary.xml.gz".
+type Location struct {
+	Href string `xml:"href,attr"`
+}
+
+// Primary returns the data entry of type "primary", if there is one.
+func (r Repomd) Primary() (Data, bool) {
+	for _, d := range r.Data {
+		if d.Type == "primary" {
+			return d, true
+		}
+	}
+	return Data{}, false
+}
+
+func ReadRepomd(r io.Reader) (Repomd, error) {
+	dec := xml.NewDecoder(r)
+	var doc Repomd
+	err := dec.Decode(&doc)
+	return doc, err
+}
