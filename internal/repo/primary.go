@@ -2,6 +2,7 @@ package repo
 
 import (
 	"encoding/xml"
+	"errors"
 	"io"
 )
 
@@ -12,7 +13,7 @@ func ReadPackages(r io.Reader, visit func(Package) error) error {
 
 	for {
 		tok, err := dec.Token()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			return nil
 		}
 		if err != nil {

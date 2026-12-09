@@ -1,0 +1,31 @@
+# golangci-lint v2 configuration. Run: golangci-lint run ./...   Format: golangci-lint fmt
+version: "2"
+
+linters:
+  # standard = errcheck, govet, ineffassign, staticcheck, unused
+  default: standard
+  enable:
+    - bodyclose      # every http.Response.Body is closed (HEAD requests included)
+    - errorlint      # errors.Is/As instead of == on wrapped errors ("missing" vs "could not check")
+    - gosec          # path traversal and similar issues (LocalChecker)
+    - misspell
+    - nilerr         # returning nil when an error was checked
+    - noctx          # HTTP requests must carry a context.Context
+    - unconvert
+    - usestdlibvars  # http.MethodHead, http.StatusNotFound, ...
+  exclusions:
+    presets:
+      - std-error-handling
+    rules:
+      # Tests build fixture paths from testdata/ on purpose.
+      - path: _test\.go
+        linters: [gosec]
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/itfightclub/rpmguard
