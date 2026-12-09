@@ -11,3 +11,4 @@ replaces it.
 | [0003](0003-bounded-concurrency.md) | Responsible load: concurrency, rate limits and backoff | Accepted (revised) |
 | [0004](0004-result-statuses-and-exit-codes.md) | Result statuses and exit codes | Accepted |
 | [0005](0005-output-formats.md) | Output formats: text for people, versioned JSON for machines | Accepted |
+| [0006](0006-verify-metadata-before-use.md) | Verify primary metadata before using it | Accepted |

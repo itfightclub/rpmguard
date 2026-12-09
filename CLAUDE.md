@@ -79,7 +79,7 @@ Planned additions (docs/PLAN.md): `internal/source` (open metadata over HTTP or 
 `internal/testrepo` (test-only fake repositories served by `httptest`).
 
 Intended flow: read `repodata/repomd.xml` -> `Primary().Location.Href` (relative to repo root; `.xml.gz`, `.xml.xz`
-or `.xml.zst` in real repos) -> open/fetch it, verify its checksum while streaming, decompress ->
+or `.xml.zst` in real repos) -> spool it to a temp file and verify its size and checksum (ADR 0006), then decompress ->
 `ReadPackages(r, visit)` -> bounded worker pool calls `Checker.Check` per package -> report.
 
 ## Design rules (from the author)
