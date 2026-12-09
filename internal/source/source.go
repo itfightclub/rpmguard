@@ -163,6 +163,27 @@ func ParseHref(href string) (*url.URL, error) {
 	return u, nil
 }
 
+// ResolveHref checks href with ParseHref and resolves it against base, the
+// repository root. A base without a trailing slash still means that
+// directory, not its parent. base is not modified.
+//
+// Used for every metadata and package URL, so all HTTP requests resolve
+// paths the same way.
+func ResolveHref(base *url.URL, href string) (*url.URL, error) {
+	u, err := ParseHref(href)
+	if err != nil {
+		return nil, err
+	}
+	b := *base // copy: don't change the caller's URL
+	if !strings.HasSuffix(b.Path, "/") {
+		b.Path += "/"
+		if b.RawPath != "" {
+			b.RawPath += "/"
+		}
+	}
+	return b.ResolveReference(u), nil
+}
+
 // limitedBody returns ErrTooLarge once more than remaining bytes are read.
 // It reads one byte past the limit, so data of exactly the limit is fine.
 type limitedBody struct {

@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strings"
 )
 
 // HTTPSource fetches a repository's files with GET requests under Base.
@@ -37,18 +36,11 @@ func (h *HTTPSource) Open(ctx context.Context, href string) (io.ReadCloser, erro
 	case h.MaxBytes <= 0:
 		return nil, fmt.Errorf("http source: size limit must be > 0, got %d", h.MaxBytes)
 	}
-	u, err := ParseHref(href)
+	u, err := ResolveHref(h.Base, href)
 	if err != nil {
 		return nil, err
 	}
-	base := *h.Base // copy: don't change the caller's URL
-	if !strings.HasSuffix(base.Path, "/") {
-		base.Path += "/"
-		if base.RawPath != "" {
-			base.RawPath += "/"
-		}
-	}
-	target := base.ResolveReference(u).String()
+	target := u.String()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
