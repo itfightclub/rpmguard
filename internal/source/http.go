@@ -1,0 +1,90 @@
+package source
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+)
+
+// HTTPSource fetches a repository's files with GET requests under Base.
+type HTTPSource struct {
+	Base      *url.URL     // the repository root; a missing trailing slash is implied
+	Client    *http.Client // required; its Timeout bounds each request
+	UserAgent string
+	MaxBytes  int64 // cap on any one response body; must be > 0
+}
+
+// Open fetches href relative to Base.
+//
+// 200 returns the body, capped at MaxBytes. 404 and 410 return an error
+// wrapping ErrNotFound. Every other status, and every transport error, is
+// "could not fetch" and never wraps ErrNotFound. Redirects follow Client's
+// policy (Go's default only follows http and https, at most 10 times).
+//
+// The request sends Accept-Encoding: identity, so Go's transport doesn't
+// silently decompress a response sent with Content-Encoding: gzip: the
+// caller gets the bytes the repository's checksum is over.
+func (h *HTTPSource) Open(ctx context.Context, href string) (io.ReadCloser, error) {
+	switch {
+	case h.Base == nil:
+		return nil, errors.New("http source: no base URL")
+	case h.Client == nil:
+		return nil, errors.New("http source: no HTTP client")
+	case h.MaxBytes <= 0:
+		return nil, fmt.Errorf("http source: size limit must be > 0, got %d", h.MaxBytes)
+	}
+	u, err := parseHref(href)
+	if err != nil {
+		return nil, err
+	}
+	base := *h.Base // copy: don't change the caller's URL
+	if !strings.HasSuffix(base.Path, "/") {
+		base.Path += "/"
+		if base.RawPath != "" {
+			base.RawPath += "/"
+		}
+	}
+	target := base.ResolveReference(u).String()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return nil, err
+	}
+	if h.UserAgent != "" {
+		req.Header.Set("User-Agent", h.UserAgent)
+	}
+	req.Header.Set("Accept-Encoding", "identity")
+
+	//nolint:bodyclose // closed by discard below, or by the caller via limitedBody
+	resp, err := h.Client.Do(req) // the error already names the method and URL
+	if err != nil {
+		return nil, err
+	}
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound, http.StatusGone:
+		discard(resp.Body)
+		return nil, fmt.Errorf("GET %s: %w (%s)", target, ErrNotFound, resp.Status)
+	default:
+		discard(resp.Body)
+		return nil, fmt.Errorf("GET %s: unexpected status %s", target, resp.Status)
+	}
+	if resp.ContentLength > h.MaxBytes {
+		discard(resp.Body)
+		return nil, fmt.Errorf("GET %s: %d bytes, over the %d-byte limit: %w", target, resp.ContentLength, h.MaxBytes, ErrTooLarge)
+	}
+	return &limitedBody{rc: resp.Body, remaining: h.MaxBytes, what: "GET " + target}, nil
+}
+
+func (h *HTTPSource) String() string { return h.Base.String() }
+
+// discard reads a little of an unwanted body before closing it, so the
+// connection can be reused, without downloading a large error page.
+func discard(body io.ReadCloser) {
+	_, _ = io.Copy(io.Discard, io.LimitReader(body, 4<<10))
+	_ = body.Close()
+}

@@ -1,0 +1,145 @@
+// Package source opens repository metadata files (repodata/repomd.xml and the
+// files it points to) from a local directory or over HTTP(S).
+//
+// It returns bytes exactly as stored or served: no decompression and no
+// verification. That is internal/repo's job (ADR 0006).
+package source
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"path/filepath"
+	"runtime"
+	"strings"
+)
+
+var (
+	// ErrNotFound means the file definitely does not exist: HTTP 404 or 410,
+	// or fs.ErrNotExist. Every other failure means "could not open".
+	ErrNotFound = errors.New("not found")
+
+	// ErrUnsafePath means an href was refused because it could point outside
+	// the repository. Nothing was opened or requested.
+	ErrUnsafePath = errors.New("unsafe path")
+
+	// ErrTooLarge means a response was bigger than Options.MaxBytes.
+	ErrTooLarge = errors.New("response exceeds the size limit")
+)
+
+// Source opens a file of the repository by its href, a slash-separated
+// path relative to the repository root, such as "repodata/repomd.xml".
+// The caller must close the result.
+type Source interface {
+	Open(ctx context.Context, href string) (io.ReadCloser, error)
+}
+
+// Options configure the HTTP source. They are ignored for directories.
+type Options struct {
+	Client    *http.Client // required for http(s); set a Timeout
+	UserAgent string       // e.g. "rpmguard/0.1.0 (+https://github.com/itfightclub/rpmguard)"
+	MaxBytes  int64        // cap on any one response; must be > 0
+}
+
+// New returns the Source for repo: an *HTTPSource for an http(s) URL, or a
+// DirSource for a file:// URL or a plain directory path.
+//
+// URLs with credentials, a query or a fragment are refused, because the URL
+// is printed in reports. Any other scheme is an error.
+func New(repo string, opt Options) (Source, error) {
+	if repo == "" {
+		return nil, errors.New("no repository given")
+	}
+	// Anything that doesn't parse as a URL with a scheme is a plain path. A
+	// one-letter "scheme" is a Windows drive letter (C:\repo).
+	if u, err := url.Parse(repo); err == nil && u.Scheme != "" &&
+		(len(u.Scheme) > 1 || runtime.GOOS != "windows") {
+		return newURL(repo, u, opt)
+	}
+	return DirSource{Root: repo}, nil
+}
+
+func newURL(repo string, u *url.URL, opt Options) (Source, error) {
+	switch u.Scheme {
+	case "file":
+		if u.Host != "" && u.Host != "localhost" {
+			return nil, fmt.Errorf("file URL %q: remote host %q is not supported", repo, u.Host)
+		}
+		p := u.Path
+		if runtime.GOOS == "windows" {
+			p = strings.TrimPrefix(p, "/") // file:///C:/repo -> C:/repo
+		}
+		return DirSource{Root: filepath.FromSlash(p)}, nil
+	case "http", "https":
+		switch {
+		case u.Host == "":
+			return nil, fmt.Errorf("repository URL %q has no host", repo)
+		case u.User != nil:
+			return nil, fmt.Errorf("repository URL %q: credentials in the URL are not supported", u.Redacted())
+		case u.RawQuery != "" || u.ForceQuery || u.Fragment != "":
+			return nil, fmt.Errorf("repository URL %q: a query or fragment is not supported", repo)
+		}
+		return &HTTPSource{Base: u, Client: opt.Client, UserAgent: opt.UserAgent, MaxBytes: opt.MaxBytes}, nil
+	default:
+		return nil, fmt.Errorf("repository %q: unsupported scheme %q (want http, https, file or a directory path)", repo, u.Scheme)
+	}
+}
+
+// parseHref checks that href is a plain relative path inside the repository
+// and returns it parsed. It refuses absolute URLs, "//host" references,
+// absolute paths, paths that climb out of the root (even percent-encoded),
+// backslashes, queries and fragments. Both sources call it before touching
+// the disk or the network.
+func parseHref(href string) (*url.URL, error) {
+	bad := func(why string) error { return fmt.Errorf("%w: href %q %s", ErrUnsafePath, href, why) }
+	if href == "" {
+		return nil, bad("is empty")
+	}
+	if strings.Contains(href, `\`) {
+		return nil, bad("contains a backslash")
+	}
+	u, err := url.Parse(href)
+	if err != nil {
+		return nil, bad("is not a valid URL path")
+	}
+	switch {
+	case u.Scheme != "" || u.Host != "" || u.User != nil || u.Opaque != "":
+		return nil, bad("is not relative to the repository")
+	case u.RawQuery != "" || u.ForceQuery || u.Fragment != "":
+		return nil, bad("has a query or fragment")
+	case strings.HasPrefix(u.Path, "/"):
+		return nil, bad("is an absolute path")
+	}
+	// IsLocal rejects anything that climbs out of the root ("../x",
+	// "a/../../x"; Path is already percent-decoded, so "%2e%2e/x" too) and,
+	// on Windows, drive letters and reserved names such as NUL.
+	if !filepath.IsLocal(filepath.FromSlash(u.Path)) {
+		return nil, bad("is not a path inside the repository")
+	}
+	return u, nil
+}
+
+// limitedBody returns ErrTooLarge once more than remaining bytes are read.
+// It reads one byte past the limit, so data of exactly the limit is fine.
+type limitedBody struct {
+	rc        io.ReadCloser
+	remaining int64
+	what      string
+}
+
+func (l *limitedBody) Read(p []byte) (int, error) {
+	if l.remaining < int64(len(p)) {
+		p = p[:l.remaining+1] // remaining < len(p), so this can't overflow
+	}
+	n, err := l.rc.Read(p)
+	l.remaining -= int64(n)
+	if l.remaining < 0 {
+		return n + int(l.remaining), fmt.Errorf("%s: %w", l.what, ErrTooLarge)
+	}
+	return n, err
+}
+
+func (l *limitedBody) Close() error { return l.rc.Close() }
