@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -42,6 +44,8 @@ const (
 	defaultPause = 5 * time.Second  // 429 without a usable Retry-After
 	maxPause     = 60 * time.Second // Retry-After is capped at this
 	retryBackoff = time.Second      // base wait before the one retry, times jitter
+
+	minConfigRate = 0.01 // slowest rate that can be configured: one request per 100 s
 )
 
 // ErrHostStopped means rpmguard stopped sending requests to a host after
@@ -111,6 +115,9 @@ func (b *bucket) throttle(now time.Time, pause time.Duration) {
 	if until := now.Add(pause); until.After(b.pausedUntil) {
 		b.pausedUntil = until
 	}
+	// No saved-up burst after the pause: start from empty, refilling from
+	// the moment the pause ends.
+	b.tokens, b.last = 0, b.pausedUntil
 	if !math.IsInf(b.rate, 1) {
 		b.rate = math.Max(math.Min(minRate, b.configured), b.rate/2)
 	}
@@ -151,8 +158,23 @@ type hosts struct {
 	m    map[string]*bucket
 }
 
-func (h *hosts) bucket(host string) *bucket {
-	host = strings.ToLower(host)
+// hostKey names the server behind u: lower case, no trailing dot, and the
+// default port filled in, so http://Example.com and http://example.com:80
+// share one bucket.
+func hostKey(u *url.URL) string {
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	port := u.Port()
+	if port == "" {
+		port = "80"
+		if strings.EqualFold(u.Scheme, "https") {
+			port = "443"
+		}
+	}
+	return net.JoinHostPort(host, port)
+}
+
+func (h *hosts) bucket(u *url.URL) *bucket {
+	host := hostKey(u)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	b, ok := h.m[host]
@@ -169,8 +191,9 @@ func checkRate(rate float64) (float64, error) {
 	switch {
 	case rate == 0:
 		return DefaultRate, nil
-	case math.IsNaN(rate) || rate < 0:
-		return 0, fmt.Errorf("http checker: rate %v must be positive (or +Inf for no limit)", rate)
+	case math.IsNaN(rate) || rate < minConfigRate:
+		// Below this, waits overflow time.Duration and the bucket spins.
+		return 0, fmt.Errorf("http checker: rate %v must be at least %v requests/second (or +Inf for no limit)", rate, minConfigRate)
 	}
 	return rate, nil
 }

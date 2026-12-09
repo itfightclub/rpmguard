@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
+	"net/url"
 	"sync"
 	"testing"
 	"time"
@@ -214,5 +216,57 @@ func TestRateLimitBurstCap(t *testing.T) {
 	}
 	if got := clk.Slept(); !near(got, time.Second) {
 		t.Errorf("waited %v after idling, want 1s: idle time must not exceed the burst", got)
+	}
+}
+
+// One bucket per server, however its URL is spelled (M4 review).
+func TestHostKey(t *testing.T) {
+	for in, want := range map[string]string{
+		"http://example.com/x":       "example.com:80",
+		"http://EXAMPLE.com:80/x":    "example.com:80",
+		"http://example.com.:80/x":   "example.com:80",
+		"https://example.com/x":      "example.com:443",
+		"https://example.com:443/x":  "example.com:443",
+		"https://example.com:8443/x": "example.com:8443",
+		"http://[::1]/x":             "[::1]:80",
+		"http://[::1]:8080/x":        "[::1]:8080",
+	} {
+		u, err := url.Parse(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := hostKey(u); got != want {
+			t.Errorf("hostKey(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// Rates so small that the wait overflows time.Duration are refused.
+func TestRateTooSmall(t *testing.T) {
+	tr := testrepo.New(t)
+	tr.AddFile(bashPath, 100)
+	for rate, want := range map[float64]Status{1e-11: Error, 0.009: Error, 0.01: OK} {
+		c, _ := limitedChecker(t, tr, rate)
+		if r := check(t, c, pkg(bashPath, 100)); r.Status != want {
+			t.Errorf("rate %v: Status = %v, want %v (Err %v)", rate, r.Status, want, r.Err)
+		}
+	}
+}
+
+// After a Retry-After pause, requests resume at the halved rate, not with a
+// burst of tokens saved up during the pause (M4 review).
+func TestNoBurstAfterPause(t *testing.T) {
+	tr := testrepo.New(t)
+	tr.AddFile("ok.rpm", 1)
+	tr.Handle("busy.rpm", testrepo.StatusHeader(http.StatusTooManyRequests, "Retry-After", "2"))
+	c, clk := limitedChecker(t, tr, 10)
+	check(t, c, pkg("busy.rpm", 1))
+	for range 3 {
+		check(t, c, pkg("ok.rpm", 1))
+	}
+	// 2s pause, then about 1/5 s per request at the halved rate (a little
+	// less as it recovers); a burst would make it exactly 2s.
+	if got := clk.Slept(); got < 2500*time.Millisecond {
+		t.Errorf("waited %v for the pause and 3 requests, want over 2.5s: no burst after a pause", got)
 	}
 }

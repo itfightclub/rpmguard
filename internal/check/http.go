@@ -86,7 +86,7 @@ func (c *HTTPChecker) Check(ctx context.Context, pkg repo.Package) Result {
 	}
 
 	for attempt := 0; ; attempt++ {
-		resp, host, err := c.follow(ctx, target) //nolint:bodyclose // head closes every body before returning
+		resp, failed, err := c.follow(ctx, target) //nolint:bodyclose // head closes every body before returning
 		if ctx.Err() != nil {
 			// Cancelled (Ctrl-C, or the run ended): not the host's fault, no retry.
 			return fail(fmt.Errorf("HEAD %s: %w", target, context.Cause(ctx)))
@@ -96,13 +96,13 @@ func (c *HTTPChecker) Check(ctx context.Context, pkg repo.Package) Result {
 			if errors.Is(err, ErrHostStopped) || errors.Is(err, errBadRedirect) {
 				return fail(err) // not this host's failure
 			}
-			c.hosts.bucket(host).failure()
+			c.hosts.bucket(failed).failure()
 			if !isTimeout(err) || attempt > 0 {
 				return fail(err)
 			}
 			retry = c.backoff()
 		} else {
-			b := c.hosts.bucket(resp.Request.URL.Host) // the host that answered, after redirects
+			b := c.hosts.bucket(resp.Request.URL) // the host that answered, after redirects
 			code := resp.StatusCode
 			switch {
 			case code == http.StatusTooManyRequests:
@@ -138,30 +138,30 @@ var errBadRedirect = errors.New("bad redirect")
 // 308) itself, up to maxRedirects hops, to any http(s) host. Each hop is its
 // own request: it waits for its host's token outside the client timeout,
 // gets the full Client.Timeout, and a host that answers with a redirect is
-// credited with a success. On error, host is the host that failed.
-func (c *HTTPChecker) follow(ctx context.Context, target *url.URL) (resp *http.Response, host string, err error) {
+// credited with a success. On error, failed is the URL whose host failed.
+func (c *HTTPChecker) follow(ctx context.Context, target *url.URL) (resp *http.Response, failed *url.URL, err error) {
 	u := target
 	for hop := 0; ; hop++ {
 		resp, err := c.head(ctx, u)
 		if err != nil {
-			return nil, u.Host, err
+			return nil, u, err
 		}
 		switch resp.StatusCode {
 		case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther,
 			http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
 		default:
-			return resp, u.Host, nil
+			return resp, u, nil
 		}
 		next, lerr := resp.Location()
 		switch {
 		case lerr != nil:
-			return nil, u.Host, fmt.Errorf("HEAD %s: %w: %s without a usable Location", u, errBadRedirect, resp.Status)
+			return nil, u, fmt.Errorf("HEAD %s: %w: %s without a usable Location", u, errBadRedirect, resp.Status)
 		case next.Scheme != "http" && next.Scheme != "https":
-			return nil, u.Host, fmt.Errorf("HEAD %s: %w to %s: only http and https are followed", u, errBadRedirect, next.Redacted())
+			return nil, u, fmt.Errorf("HEAD %s: %w to %s: only http and https are followed", u, errBadRedirect, next.Redacted())
 		case hop == maxRedirects:
-			return nil, u.Host, fmt.Errorf("HEAD %s: %w: stopped after %d redirects", target, errBadRedirect, maxRedirects)
+			return nil, u, fmt.Errorf("HEAD %s: %w: stopped after %d redirects", target, errBadRedirect, maxRedirects)
 		}
-		c.hosts.bucket(u.Host).success() // it answered, sensibly
+		c.hosts.bucket(u).success() // it answered, sensibly
 		u = next
 	}
 }
@@ -177,7 +177,7 @@ func (c *HTTPChecker) head(ctx context.Context, target *url.URL) (*http.Response
 		req.Header.Set("User-Agent", c.UserAgent)
 	}
 	req.Header.Set("Accept-Encoding", "identity")
-	if err := c.hosts.bucket(target.Host).wait(ctx, c.clock); err != nil {
+	if err := c.hosts.bucket(target).wait(ctx, c.clock); err != nil {
 		return nil, fmt.Errorf("HEAD %s: %w", target, err)
 	}
 	client := *c.Client // copy: don't change the caller's client

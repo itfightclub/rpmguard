@@ -21,6 +21,10 @@ func politeChecker(t *testing.T, tr *testrepo.Repo) (*HTTPChecker, *fakeClock) {
 
 func requests(tr *testrepo.Repo) int { return len(tr.Requests()) }
 
+// afterPause is the wait for the first request after a pause: the bucket
+// starts empty (no saved-up burst) and refills at the halved rate, 10/2 = 5/s.
+const afterPause = 200 * time.Millisecond
+
 func TestTooManyRequests(t *testing.T) {
 	tr := testrepo.New(t)
 	tr.AddFile("next.rpm", 100)
@@ -37,15 +41,15 @@ func TestTooManyRequests(t *testing.T) {
 	if got := clk.Slept(); got != 0 {
 		t.Fatalf("waited %v before the next request, want 0", got)
 	}
-	if got := c.hosts.bucket(tr.URL.Host).currentRate(); got != 5 {
+	if got := c.hosts.bucket(tr.URL).currentRate(); got != 5 {
 		t.Errorf("rate after 429 = %v, want 5 (halved)", got)
 	}
 	// The whole host pauses for Retry-After.
 	if r := check(t, c, pkg("next.rpm", 100)); r.Status != OK {
 		t.Fatalf("next: Status = %v, want %v (Err %v)", r.Status, OK, r.Err)
 	}
-	if got := clk.Slept(); !near(got, 7*time.Second) {
-		t.Errorf("waited %v, want 7s (Retry-After)", got)
+	if got := clk.Slept(); !near(got, 7*time.Second+afterPause) {
+		t.Errorf("waited %v, want 7s (Retry-After) + %v", got, afterPause)
 	}
 }
 
@@ -71,8 +75,8 @@ func TestRetryAfterForms(t *testing.T) {
 		c, clk := politeChecker(t, tr)
 		check(t, c, pkg(bashPath, 100))
 		check(t, c, pkg("next.rpm", 100))
-		if got := clk.Slept(); !near(got, want) {
-			t.Errorf("Retry-After %q: paused %v, want %v", value, got, want)
+		if got := clk.Slept(); !near(got, want+afterPause) {
+			t.Errorf("Retry-After %q: waited %v, want %v + %v", value, got, want, afterPause)
 		}
 	}
 }
@@ -92,8 +96,8 @@ func TestServiceUnavailableRetried(t *testing.T) {
 	if n := requests(tr); n != 2 {
 		t.Errorf("server saw %d requests, want 2", n)
 	}
-	if got := clk.Slept(); !near(got, 2*time.Second) {
-		t.Errorf("waited %v, want 2s", got)
+	if got := clk.Slept(); !near(got, 2*time.Second+afterPause) {
+		t.Errorf("waited %v, want 2s + %v", got, afterPause)
 	}
 }
 
@@ -243,7 +247,7 @@ func TestRateRecovers(t *testing.T) {
 	c, _ := politeChecker(t, tr)
 	check(t, c, pkg("busy.rpm", 100))
 	check(t, c, pkg("busy.rpm", 100))
-	b := c.hosts.bucket(tr.URL.Host)
+	b := c.hosts.bucket(tr.URL)
 	if got := b.currentRate(); got != 2.5 {
 		t.Fatalf("rate after two 429s = %v, want 2.5", got)
 	}
@@ -279,7 +283,7 @@ func TestRedirectorCountsSuccess(t *testing.T) {
 			t.Fatalf("%s: Status = %v, want %v (Err %v)", p, r.Status, OK, r.Err)
 		}
 	}
-	if n := c.hosts.bucket(a.URL.Host).failCount(); n > 1 {
+	if n := c.hosts.bucket(a.URL).failCount(); n > 1 {
 		t.Errorf("redirector failure count = %d, want it reset by each redirect", n)
 	}
 }
@@ -303,7 +307,7 @@ func TestRedirectWaitOutsideTimeout(t *testing.T) {
 	if na, nb := requests(a), requests(b); na != 1 || nb != 2 {
 		t.Errorf("requests: a %d, b %d; want 1 and 2 (no timeout, no retry)", na, nb)
 	}
-	if n := c.hosts.bucket(b.URL.Host).failCount(); n != 0 {
+	if n := c.hosts.bucket(b.URL).failCount(); n != 0 {
 		t.Errorf("b's failure count = %d, want 0", n)
 	}
 }
@@ -320,7 +324,7 @@ func TestRedirectProblemsNotHostFailures(t *testing.T) {
 			t.Errorf("%s: Status = %v, want %v", p, r.Status, Error)
 		}
 	}
-	if n := c.hosts.bucket(tr.URL.Host).failCount(); n != 0 {
+	if n := c.hosts.bucket(tr.URL).failCount(); n != 0 {
 		t.Errorf("failure count = %d, want 0", n)
 	}
 	if n := requests(tr); n != 7 {
