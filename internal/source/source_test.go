@@ -29,6 +29,12 @@ var unsafeHrefs = []string{
 	"repodata/repomd.xml?x=1",
 	"repodata/repomd.xml#frag",
 	"C:/Windows/win.ini",
+	// ".." that stays inside the root is refused too: os.OpenInRoot resolves
+	// it per component (so a missing "a" would read as "not found") while
+	// HTTP collapses it, and the two sources must agree (M2 review).
+	"a/b/../../repodata/repomd.xml",
+	"repodata/../repodata/repomd.xml",
+	"a%252e%252e/x", // double-encoded: "%2e%2e" after one decode
 }
 
 func readAll(t *testing.T, s Source, href string) (string, error) {

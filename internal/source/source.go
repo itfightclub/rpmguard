@@ -90,8 +90,8 @@ func newURL(repo string, u *url.URL, opt Options) (Source, error) {
 
 // parseHref checks that href is a plain relative path inside the repository
 // and returns it parsed. It refuses absolute URLs, "//host" references,
-// absolute paths, paths that climb out of the root (even percent-encoded),
-// backslashes, queries and fragments. Both sources call it before touching
+// absolute paths, any ".." segment (even percent-encoded), double
+// percent-encoding, backslashes, queries and fragments. Both sources call it before touching
 // the disk or the network.
 func parseHref(href string) (*url.URL, error) {
 	bad := func(why string) error { return fmt.Errorf("%w: href %q %s", ErrUnsafePath, href, why) }
@@ -113,9 +113,22 @@ func parseHref(href string) (*url.URL, error) {
 	case strings.HasPrefix(u.Path, "/"):
 		return nil, bad("is an absolute path")
 	}
-	// IsLocal rejects anything that climbs out of the root ("../x",
-	// "a/../../x"; Path is already percent-decoded, so "%2e%2e/x" too) and,
-	// on Windows, drive letters and reserved names such as NUL.
+	// Any ".." segment, even one that stays inside the root: os.OpenInRoot
+	// resolves "a/../x" per component while HTTP collapses it, so the two
+	// sources would disagree on whether the file exists. Path is already
+	// percent-decoded, so "%2e%2e" is caught here too.
+	for _, seg := range strings.Split(u.Path, "/") {
+		if seg == ".." {
+			return nil, bad(`contains a ".." segment`)
+		}
+	}
+	// "%25" is an encoded "%": after one decode the path still holds an
+	// escape, which a server that decodes twice could turn into "..".
+	if strings.Contains(u.Path, "%") {
+		return nil, bad("is percent-encoded twice")
+	}
+	// IsLocal also rejects, on Windows, drive letters and reserved names
+	// such as NUL.
 	if !filepath.IsLocal(filepath.FromSlash(u.Path)) {
 		return nil, bad("is not a path inside the repository")
 	}
