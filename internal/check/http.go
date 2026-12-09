@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sync"
 
 	"github.com/itfightclub/rpmguard/internal/repo"
 	"github.com/itfightclub/rpmguard/internal/source"
@@ -20,6 +21,30 @@ type HTTPChecker struct {
 	BaseURL   *url.URL     // repository root
 	Client    *http.Client // required; set a Timeout. Its CheckRedirect is replaced (see Check).
 	UserAgent string
+
+	// Rate is the most requests per second sent to any one host, counting
+	// redirect hops against the host they go to (ADR 0003). 0 means
+	// DefaultRate; math.Inf(1) turns the limit off; negative is an error.
+	Rate float64
+
+	clock clock // nil means real time; tests use a fake
+
+	once    sync.Once
+	hosts   *hosts
+	initErr error
+}
+
+// DefaultRate is the default per-host limit, in requests per second.
+const DefaultRate = 10.0
+
+func (c *HTTPChecker) init() {
+	c.once.Do(func() {
+		if c.clock == nil {
+			c.clock = realClock{}
+		}
+		rate, err := checkRate(c.Rate)
+		c.hosts, c.initErr = &hosts{rate: rate, m: map[string]*bucket{}}, err
+	})
 }
 
 // Check sends HEAD for pkg and classifies the response:
@@ -41,7 +66,10 @@ func (c *HTTPChecker) Check(ctx context.Context, pkg repo.Package) Result {
 		res.Status, res.Err = Error, err
 		return res
 	}
+	c.init()
 	switch {
+	case c.initErr != nil:
+		return fail(c.initErr)
 	case c.Client == nil:
 		return fail(errors.New("http checker: no HTTP client"))
 	case c.BaseURL == nil:
@@ -61,8 +89,11 @@ func (c *HTTPChecker) Check(ctx context.Context, pkg repo.Package) Result {
 	}
 	req.Header.Set("Accept-Encoding", "identity")
 
+	if err := c.hosts.bucket(target.Host).wait(ctx, c.clock); err != nil {
+		return fail(fmt.Errorf("waiting to send HEAD %s: %w", target, err))
+	}
 	client := *c.Client // copy: don't change the caller's client
-	client.CheckRedirect = checkRedirect
+	client.CheckRedirect = c.checkRedirect
 	resp, err := client.Do(req) // the error names the method and URL
 	if err != nil {
 		return fail(err)
@@ -106,11 +137,12 @@ func (c *HTTPChecker) target(pkg repo.Package) (*url.URL, error) {
 	return source.ResolveHref(base, pkg.Path)
 }
 
-// checkRedirect allows up to maxRedirects hops. Go itself refuses
-// redirects to schemes other than http and https.
-func checkRedirect(_ *http.Request, via []*http.Request) error {
+// checkRedirect allows up to maxRedirects hops, each one waiting for a
+// token from the host it goes to. Go itself refuses redirects to schemes
+// other than http and https.
+func (c *HTTPChecker) checkRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) > maxRedirects {
 		return fmt.Errorf("stopped after %d redirects", maxRedirects)
 	}
-	return nil
+	return c.hosts.bucket(req.URL.Host).wait(req.Context(), c.clock)
 }

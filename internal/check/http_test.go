@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"strings"
@@ -18,7 +19,9 @@ const testUA = "rpmguard/test (+https://github.com/itfightclub/rpmguard)"
 
 func newHTTPChecker(t *testing.T, base *url.URL) *HTTPChecker {
 	t.Helper()
-	return &HTTPChecker{BaseURL: base, Client: &http.Client{Timeout: 2 * time.Second}, UserAgent: testUA}
+	// Unlimited, so these tests check classification only; limit_test.go
+	// covers the rate limit with a fake clock.
+	return &HTTPChecker{BaseURL: base, Client: &http.Client{Timeout: 2 * time.Second}, UserAgent: testUA, Rate: math.Inf(1)}
 }
 
 func TestHTTPOK(t *testing.T) {
