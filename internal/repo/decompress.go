@@ -40,6 +40,14 @@ var formats = []format{
 //
 // Truncated or corrupt input fails while reading, never as shorter output.
 // Close the returned reader to release decoder resources; it does not close r.
+// maxDecoderWindow caps the window (zstd) or dictionary (xz) a file may
+// declare. The decoder allocates that much up front, so without a cap a tiny
+// hostile file could make it reserve hundreds of MiB, whatever maxBytes
+// says. It is fixed rather than derived from maxBytes because encoders
+// declare their window regardless of the data size: xz -9 declares 64 MiB.
+// createrepo_c's defaults use 8 MiB.
+const maxDecoderWindow = 64 << 20
+
 func Decompress(r io.Reader, href string, maxBytes int64) (io.ReadCloser, error) {
 	if maxBytes <= 0 {
 		return nil, fmt.Errorf("decompress %s: maxBytes must be positive, got %d", href, maxBytes)
@@ -70,14 +78,16 @@ func Decompress(r io.Reader, href string, maxBytes int64) (io.ReadCloser, error)
 		}
 		dec, closeFn = zr, zr.Close
 	case "xz":
-		xr, err := xz.NewReader(br)
+		xr, err := xz.ReaderConfig{DictCap: maxDecoderWindow}.NewReader(br)
 		if err != nil {
 			return nil, fmt.Errorf("decompress %s: %w", href, err)
 		}
 		dec = xr
 	case "zstd":
 		// One decoder goroutine: metadata is read once, front to back.
-		zr, err := zstd.NewReader(br, zstd.WithDecoderConcurrency(1))
+		// The output size is capped by limitedReadCloser, which reports
+		// ErrTooLarge; WithDecoderMaxMemory would report its own error.
+		zr, err := zstd.NewReader(br, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxWindow(maxDecoderWindow))
 		if err != nil {
 			return nil, fmt.Errorf("decompress %s: %w", href, err)
 		}
