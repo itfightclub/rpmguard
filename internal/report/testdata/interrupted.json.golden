@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "repo": "https://mirror.example.com/almalinux/9/BaseOS/x86_64/os/",
+  "complete": false,
+  "metadata": {
+    "revision": "1765360000",
+    "checksum": "ok",
+    "checksum_type": "sha256",
+    "packages": 26838
+  },
+  "summary": {
+    "checked": 1200,
+    "ok": 1199,
+    "size_unknown": 0,
+    "size_mismatch": 0,
+    "missing": 1,
+    "error": 0
+  },
+  "problems": [
+    {
+      "package": "bash-1.0-1.el9.noarch",
+      "path": "Packages/bash-1.0-1.el9.noarch.rpm",
+      "url": "https://mirror.example.com/almalinux/9/BaseOS/x86_64/os/Packages/bash-1.0-1.el9.noarch.rpm",
+      "status": "missing",
+      "expected_size": 1000
+    }
+  ],
+  "exit_code": 1
+}

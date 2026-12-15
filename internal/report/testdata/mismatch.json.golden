@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "repo": "https://mirror.example.com/almalinux/9/BaseOS/x86_64/os/",
+  "complete": false,
+  "error": "primary.xml.gz: metadata checksum mismatch",
+  "metadata": {
+    "revision": "1765360000",
+    "checksum": "mismatch",
+    "checksum_type": "sha256"
+  },
+  "summary": {
+    "checked": 0,
+    "ok": 0,
+    "size_unknown": 0,
+    "size_mismatch": 0,
+    "missing": 0,
+    "error": 0
+  },
+  "problems": [],
+  "exit_code": 1
+}

@@ -1,0 +1,110 @@
+{
+  "schema_version": 1,
+  "repo": "https://mirror.example.com/almalinux/9/BaseOS/x86_64/os/",
+  "complete": true,
+  "metadata": {
+    "revision": "1765360000",
+    "checksum": "ok",
+    "checksum_type": "sha256",
+    "packages": 1661
+  },
+  "hosts": [
+    "mirror.example.com:443",
+    "mirror2.example.com:443",
+    "other.example.com:443"
+  ],
+  "summary": {
+    "checked": 1661,
+    "ok": 1650,
+    "size_unknown": 2,
+    "size_mismatch": 1,
+    "missing": 3,
+    "error": 5
+  },
+  "problems": [
+    {
+      "package": "a-1.0-1.el9.noarch",
+      "path": "Packages/a-1.0-1.el9.noarch.rpm",
+      "url": "https://mirror.example.com/almalinux/9/BaseOS/x86_64/os/Packages/a-1.0-1.el9.noarch.rpm",
+      "status": "error",
+      "expected_size": 1000,
+      "error": "403 Forbidden"
+    },
+    {
+      "package": "b-1.0-1.el9.noarch",
+      "path": "Packages/b-1.0-1.el9.noarch.rpm",
+      "url": "https://mirror.example.com/almalinux/9/BaseOS/x86_64/os/Packages/b-1.0-1.el9.noarch.rpm",
+      "status": "error",
+      "expected_size": 1000,
+      "error": "403 Forbidden"
+    },
+    {
+      "package": "bash-1.0-1.el9.noarch",
+      "path": "Packages/bash-1.0-1.el9.noarch.rpm",
+      "url": "https://mirror.example.com/almalinux/9/BaseOS/x86_64/os/Packages/bash-1.0-1.el9.noarch.rpm",
+      "status": "missing",
+      "expected_size": 1000
+    },
+    {
+      "package": "c-1.0-1.el9.noarch",
+      "path": "Packages/c-1.0-1.el9.noarch.rpm",
+      "url": "https://mirror.example.com/almalinux/9/BaseOS/x86_64/os/Packages/c-1.0-1.el9.noarch.rpm",
+      "status": "error",
+      "expected_size": 1000,
+      "error": "403 Forbidden"
+    },
+    {
+      "package": "curl-1.0-1.el9.noarch",
+      "path": "Packages/curl-1.0-1.el9.noarch.rpm",
+      "url": "https://mirror.example.com/almalinux/9/BaseOS/x86_64/os/Packages/curl-1.0-1.el9.noarch.rpm",
+      "status": "size_mismatch",
+      "expected_size": 1000,
+      "actual_size": 7
+    },
+    {
+      "package": "d-1.0-1.el9.noarch",
+      "path": "Packages/d-1.0-1.el9.noarch.rpm",
+      "url": "https://mirror.example.com/almalinux/9/BaseOS/x86_64/os/Packages/d-1.0-1.el9.noarch.rpm",
+      "status": "error",
+      "expected_size": 1000,
+      "error": "403 Forbidden"
+    },
+    {
+      "package": "elsewhere-1.0-1.el9.noarch",
+      "path": "Packages/elsewhere-1.0-1.el9.noarch.rpm",
+      "url": "https://other.example.com/Packages/elsewhere-1.0-1.el9.noarch.rpm",
+      "status": "missing",
+      "expected_size": 1000
+    },
+    {
+      "package": "nolength-1.0-1.el9.noarch",
+      "path": "Packages/nolength-1.0-1.el9.noarch.rpm",
+      "url": "https://mirror.example.com/almalinux/9/BaseOS/x86_64/os/Packages/nolength-1.0-1.el9.noarch.rpm",
+      "status": "size_unknown",
+      "expected_size": 1000
+    },
+    {
+      "package": "nosize-1.0-1.el9.noarch",
+      "path": "Packages/nosize-1.0-1.el9.noarch.rpm",
+      "url": "https://mirror.example.com/almalinux/9/BaseOS/x86_64/os/Packages/nosize-1.0-1.el9.noarch.rpm",
+      "status": "size_unknown",
+      "actual_size": 55
+    },
+    {
+      "package": "unsafe-1.0-1.el9.noarch",
+      "path": "Packages/unsafe-1.0-1.el9.noarch.rpm",
+      "url": "https://mirror.example.com/almalinux/9/BaseOS/x86_64/os/Packages/unsafe-1.0-1.el9.noarch.rpm",
+      "status": "error",
+      "expected_size": 1000,
+      "error": "unsafe path: href \"x\""
+    },
+    {
+      "package": "zlib-1.0-1.el9.noarch",
+      "path": "Packages/zlib-1.0-1.el9.noarch.rpm",
+      "url": "https://mirror2.example.com/9/zlib.rpm",
+      "status": "missing",
+      "expected_size": 1000
+    }
+  ],
+  "exit_code": 1
+}

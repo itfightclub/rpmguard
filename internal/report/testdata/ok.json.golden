@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "repo": "https://mirror.example.com/almalinux/9/BaseOS/x86_64/os/",
+  "complete": true,
+  "metadata": {
+    "revision": "1765360000",
+    "checksum": "ok",
+    "checksum_type": "sha256",
+    "packages": 3
+  },
+  "summary": {
+    "checked": 3,
+    "ok": 3,
+    "size_unknown": 0,
+    "size_mismatch": 0,
+    "missing": 0,
+    "error": 0
+  },
+  "problems": [],
+  "exit_code": 0
+}

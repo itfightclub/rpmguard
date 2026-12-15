@@ -1,0 +1,30 @@
+Repository: https://mirror.example.com/almalinux/9/BaseOS/x86_64/os/
+Metadata:   revision 1765360000, checksum OK (sha256)
+Hosts:      mirror.example.com:443, mirror2.example.com:443, other.example.com:443
+
+MISSING (3)
+  Packages/bash-1.0-1.el9.noarch.rpm
+  Packages/elsewhere-1.0-1.el9.noarch.rpm
+    at https://other.example.com/Packages/elsewhere-1.0-1.el9.noarch.rpm
+  Packages/zlib-1.0-1.el9.noarch.rpm
+    redirected to https://mirror2.example.com/9/zlib.rpm
+
+WRONG SIZE (1)
+  Packages/curl-1.0-1.el9.noarch.rpm: expected 1000 bytes, found 7
+
+COULD NOT CHECK (5)
+  403 Forbidden (4 packages)
+    Packages/a-1.0-1.el9.noarch.rpm
+    Packages/b-1.0-1.el9.noarch.rpm
+    Packages/c-1.0-1.el9.noarch.rpm
+    ... and 1 more (-format json lists all)
+  unsafe path in the metadata (1 package)
+    Packages/unsafe-1.0-1.el9.noarch.rpm
+
+SIZE UNKNOWN (2)
+  the metadata gives no size (1 package)
+    Packages/nosize-1.0-1.el9.noarch.rpm
+  the server sent no size (1 package)
+    Packages/nolength-1.0-1.el9.noarch.rpm
+
+Checked 1661 packages: 1650 ok, 3 missing, 1 wrong size, 5 could not be checked, 2 size unknown

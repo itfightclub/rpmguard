@@ -1,0 +1,7 @@
+Repository: https://mirror.example.com/almalinux/9/BaseOS/x86_64/os/
+Metadata:   revision 1765360000, checksum OK (sha256)
+
+MISSING (1)
+  Packages/bash-1.0-1.el9.noarch.rpm
+
+INTERRUPTED: checked 1200 of 26838 packages: 1199 ok, 1 missing
