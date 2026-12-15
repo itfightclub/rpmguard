@@ -6,7 +6,7 @@ See [README.md](README.md) for the user-facing design, [docs/PLAN.md](docs/PLAN.
 milestones, and [docs/adr/](docs/adr/) for decisions. The project is also a public record of AI-assisted development:
 [docs/AI-WORKFLOW.md](docs/AI-WORKFLOW.md) logs each milestone honestly, mistakes included.
 
-## Status: M0-M6 done; v0.1 not tagged (the author does that)
+## Status: M0-M6 done; v0.1.0 dated 2026-12-15 (the author tags releases)
 
 The CLI works end to end: `cmd/rpmguard` (`run` in main.go, flags.go, progress.go) wires `source` -> `repo.Spool`,
 `repo.LoadPrimary` -> `check.Run` -> `report.Report`. This looks like a learning project, so keep changes small and

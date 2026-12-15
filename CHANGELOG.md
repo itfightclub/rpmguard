@@ -3,7 +3,7 @@
 Versions follow [semantic versioning](https://semver.org). Exit codes and the JSON format are interfaces: until 1.0 they
 can change between minor versions, and the change is listed here.
 
-## 0.1.0 (not released yet)
+## 0.1.0 (2026-12-15)
 
 First release. rpmguard checks that the packages an RPM (yum/dnf) repository lists really exist with the right size,
 without downloading them.

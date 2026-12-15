@@ -3,8 +3,8 @@
 RPMGuard checks RPM repository metadata and package files for availability and basic validity, using HTTP HEAD requests
 for remote repositories or direct filesystem checks for local repositories—without downloading the RPMs.
 
-> **Status:** v0.1 is ready but not released yet. See the [changelog](CHANGELOG.md) for what it does and doesn't do, and
-> the [plan](docs/PLAN.md) for what may come later.
+> **Status:** v0.1.0 is the first release. See the [changelog](CHANGELOG.md) for what it does and doesn't do, and the
+> [plan](docs/PLAN.md) for what may come later.
 
 ## Why
 
