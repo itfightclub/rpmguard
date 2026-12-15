@@ -230,7 +230,7 @@ func TestJSONCouldNotStart(t *testing.T) {
 // move the cursor, recolour the terminal or fake a line of the report.
 func TestTextControlCharacters(t *testing.T) {
 	r := newReport(1)
-	evil := "\x1b[2J\r\nChecked 1 package: 1 ok\u009b31m\u202e\U000e0001"
+	evil := "\x7f\x1b[2J\r\nChecked 1 package: 1 ok\u009b31m\u202e\U000e0001"
 	for _, s := range []check.Status{check.Missing, check.SizeMismatch, check.Error, check.SizeUnknown} {
 		res := result(evil, s)
 		res.Redirected, res.URL = true, evil
@@ -245,7 +245,7 @@ func TestTextControlCharacters(t *testing.T) {
 	if err := r.JSON(&doc); err != nil {
 		t.Fatal(err)
 	}
-	if strings.ContainsAny(doc.String(), "\x1b\r\u009b\u202e") {
+	if strings.ContainsAny(doc.String(), "\x7f\x1b\r\u009b\u202e") {
 		t.Errorf("control characters reached the JSON: %q", doc.String())
 	}
 	var back struct{ Repo string }

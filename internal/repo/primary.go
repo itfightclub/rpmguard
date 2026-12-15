@@ -1,6 +1,8 @@
 package repo
 
 import (
+	"bufio"
+	"bytes"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -68,7 +70,11 @@ type xmlLocation struct {
 //   - a package without exactly one name, arch, version (ver and rel) and
 //     <location href>, with a repeated element, or with an invalid size.
 func ReadPackages(r io.Reader, visit func(Package) error) error {
-	dec := xml.NewDecoder(r)
+	br := bufio.NewReader(r)
+	if head, _ := br.Peek(2); isUTF16(head) { // a read error comes back below
+		return fmt.Errorf("%w: encoding UTF-16: primary metadata must be UTF-8", ErrUnsupported)
+	}
+	dec := xml.NewDecoder(br)
 	// Called only when the XML declares a non-UTF-8 encoding.
 	dec.CharsetReader = func(label string, _ io.Reader) (io.Reader, error) {
 		return nil, fmt.Errorf("%w: encoding %q: primary metadata must be UTF-8", ErrUnsupported, label)
@@ -87,6 +93,9 @@ func ReadPackages(r io.Reader, visit func(Package) error) error {
 				return fmt.Errorf("primary metadata says it lists %d packages, but has %d", declared, n)
 			}
 			return nil
+		}
+		if err != nil && strings.HasPrefix(err.Error(), "xml: unsupported version") { // XML 1.1; no error type
+			return fmt.Errorf("%w: %w", ErrUnsupported, err)
 		}
 		if err != nil {
 			return fmt.Errorf("reading primary metadata after %d packages: %w", n, err)
@@ -133,6 +142,11 @@ func ReadPackages(r io.Reader, visit func(Package) error) error {
 			return err
 		}
 	}
+}
+
+// isUTF16 reports whether head starts with a UTF-16 byte order mark.
+func isUTF16(head []byte) bool {
+	return bytes.HasPrefix(head, []byte{0xff, 0xfe}) || bytes.HasPrefix(head, []byte{0xfe, 0xff})
 }
 
 func (xp xmlPackage) toPackage() (Package, error) {

@@ -47,6 +47,7 @@ Details:
 - A primary that rpmguard can't read for its own reasons (over its size cap, unsupported compression or encoding,
   `xml:base`) is 4. Verified bytes that aren't a valid package list, or whose `packages="N"` is not the number of
   packages, are 3.
+- A primary download cut off by a server that sent no `Content-Length` can't be told apart from a short file: 3.
 - **Interrupted** (Ctrl-C, SIGTERM): a partial report; 3 or 5 if such a problem was already found, else 4. Checks cut
   off by the signal are not counted as checked. A second Ctrl-C ends the program at once.
 - **The report can't be written** (disk full, closed pipe): 4 instead of 0; other codes stay. Not detected if stdout is

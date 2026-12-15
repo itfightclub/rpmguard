@@ -234,29 +234,37 @@ func (l *limitedBody) Close() error { return l.rc.Close() }
 
 // Display returns repo, as given to New, in a form that is safe to print:
 // without credentials, query or fragment. Those are refused by New, but the
-// refusal and the report still name the repository. A mistyped URL that ends
-// up read as a directory path ("https//user:password@host") is covered too.
+// refusal and the report still name the repository. A mistyped URL can end
+// up read as a directory path, so anything that looks like one is covered
+// too; a normal path is returned as it is.
 func Display(repo string) string {
+	const invalid = "(invalid URL)"
 	u, ok := parseURL(repo)
 	switch {
 	case !ok:
-		return "(invalid URL)"
-	case u == nil:
-		if p, err := url.Parse(repo); err == nil && p.User != nil { // "//user@host/"
-			return DisplayURL(p)
-		}
-		return userinfo.ReplaceAllString(repo, "(hidden)@")
-	case u.Opaque != "": // "user:password@host", a URL without its scheme
-		return u.Scheme + ":(invalid URL)"
-	case u.Host == "" && userinfo.MatchString(u.Path): // "https:/user:password@host/"
-		return u.Scheme + ":" + userinfo.ReplaceAllString(u.Path, "(hidden)@")
+		return invalid
+	case u != nil && u.Opaque != "": // "user:password@host", a URL without its scheme
+		return u.Scheme + ":" + invalid
+	case u != nil && u.Host != "", u != nil && u.Scheme == "file":
+		return DisplayURL(u)
+	case httpLike.MatchString(repo): // "https//host", "https:/host"
+		return invalid
 	}
-	return DisplayURL(u)
+	if p, err := url.Parse(repo); err == nil && p.User != nil { // "//user@host/"
+		return DisplayURL(p)
+	}
+	repo = userinfo.ReplaceAllString(repo, "(hidden)@")
+	return query.ReplaceAllString(repo, "?(hidden)")
 }
 
-// userinfo matches "user:password@" at the start of a path segment. The
-// colon is required: "repo@2026-12-01" is a normal directory name.
-var userinfo = regexp.MustCompile(`[^/:]*:[^/]*@`)
+var (
+	httpLike = regexp.MustCompile(`(?i)^https?(:|//)`)
+	// userinfo is "user:password@" at the start of a path segment. The colon
+	// is required: "repo@2026-12-01" is a normal directory name.
+	userinfo = regexp.MustCompile(`[^/:]*:[^/]*@`)
+	// query is "?key=value" to the end.
+	query = regexp.MustCompile(`\?[^/=]*=.*`)
+)
 
 // DisplayURL returns u without credentials, query and fragment. Servers
 // choose where redirects go, and signed URLs carry secrets in the query.

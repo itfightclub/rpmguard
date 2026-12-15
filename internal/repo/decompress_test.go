@@ -237,3 +237,14 @@ func TestDecompressLongLeadingWhitespace(t *testing.T) {
 		t.Error("ReadPackages on whitespace + zip bytes: error = nil, want an error")
 	}
 }
+
+// Compression this program can't decode isn't a broken file, whatever words
+// the library uses for it.
+func TestDecodeError(t *testing.T) {
+	if err := decodeError("x.xz", errors.New("xz: unsupported filter count")); !errors.Is(err, ErrUnsupported) {
+		t.Errorf("filter: error = %v, want ErrUnsupported", err)
+	}
+	if err := decodeError("x.xz", errors.New("xz: checksum error for block")); errors.Is(err, ErrUnsupported) {
+		t.Errorf("corrupt: error = %v, must not be ErrUnsupported", err)
+	}
+}

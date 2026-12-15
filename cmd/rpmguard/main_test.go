@@ -7,9 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -167,6 +170,7 @@ func TestMetadataProblems(t *testing.T) {
 		"repomd is HTML":   {one(testrepo.RepomdPath, testrepo.Content([]byte("<html><body>hi</body></html>"))), 2, ""},
 		"no primary":       {one(testrepo.RepomdPath, with(`type="primary"`, `type="x"`)), 2, ""},
 		"bad checksum":     {one(testrepo.RepomdPath, with(`"sha256"`, `"md5"`)), 2, ""},
+		"no location":      {one(testrepo.RepomdPath, with(` href="`+testrepo.OtherPath+`"`, "")), 2, ""},
 		"negative size":    {one(testrepo.RepomdPath, with(`<size>`, `<size>-`)), 2, ""},
 		"primary 404":      {one(testrepo.PrimaryPath, testrepo.Status(http.StatusNotFound)), 3, "not_verified"},
 		"primary short":    {one(testrepo.PrimaryPath, testrepo.Content([]byte("x"))), 3, "not_verified"},
@@ -243,6 +247,35 @@ func TestOtherMetadataFiles(t *testing.T) {
 		}
 	}
 
+	// An entry that points to the primary but contradicts it, one without a
+	// <size>, and one stored elsewhere.
+	elsewhere := testrepo.New(t)
+	elsewhere.AddFile(testrepo.OtherPath, 9)
+	for name, tc := range map[string]struct {
+		old, new string
+		code     int
+		want     string
+	}{
+		"same as primary": {testrepo.OtherPath, testrepo.PrimaryPath, 3, "METADATA WRONG SIZE (1)"},
+		"no size":         {"<size>9</size>", "", 0, "the metadata gives no size (1 file)"},
+		"xml:base":        {`<location href="` + testrepo.OtherPath, `<location xml:base="` + elsewhere.URL.String() + `" href="` + testrepo.OtherPath, 0, "1 ok"},
+	} {
+		tr := testrepo.New(t)
+		tr.Publish(t, pkg("a", 1))
+		repomd := string(testrepo.Metadata(t, pkg("a", 1))[testrepo.RepomdPath])
+		if !strings.Contains(repomd, tc.old) {
+			t.Fatalf("%s: repomd.xml has no %q", name, tc.old)
+		}
+		tr.Handle(testrepo.RepomdPath, testrepo.Content([]byte(strings.Replace(repomd, tc.old, tc.new, 1))))
+		if name == "xml:base" {
+			tr.Handle(testrepo.OtherPath, testrepo.Status(http.StatusNotFound))
+		}
+		code, out, errOut := rpmguard(t.Context(), fast("-repo", tr.URL.String())...)
+		if code != tc.code || !strings.Contains(out, tc.want) {
+			t.Errorf("%s: exit %d, stdout %q, stderr %q; want %d, %q", name, code, out, errOut, tc.code, tc.want)
+		}
+	}
+
 	// Also when the primary is gone, so one run shows everything.
 	dir := testrepo.WriteDir(t, pkg("a", 1))
 	for _, p := range []string{testrepo.PrimaryPath, testrepo.OtherPath} {
@@ -308,8 +341,13 @@ func TestRepoSecretsNotPrinted(t *testing.T) {
 			t.Errorf("%s: exit %d, stdout %q, stderr %q; want 2 without the password", format, code, out, errOut)
 		}
 	}
-	if _, out, errOut := rpmguard(t.Context(), "http://u:hunter2@127.0.0.1:1/"); strings.Contains(out+errOut, "hunter2") {
-		t.Errorf("forgotten -repo: stdout %q, stderr %q; want no password", out, errOut)
+	const u = "http://u:hunter2@127.0.0.1:1/"
+	for _, args := range [][]string{
+		{u}, {"-limit", u}, {"-timeout", u}, {"-rate", u}, {"-quiet=" + u}, {"-repo:" + u}, {"--repo:" + u}, {"-repo", "x", "-format", u},
+	} {
+		if code, out, errOut := rpmguard(t.Context(), args...); code != 1 || strings.Contains(out+errOut, "hunter2") {
+			t.Errorf("%q: exit %d, stdout %q, stderr %q; want 1 without the password", args, code, out, errOut)
+		}
 	}
 }
 
@@ -496,5 +534,55 @@ func TestRepomdLimit(t *testing.T) {
 	code, _, errOut := rpmguard(t.Context(), "-repo", tr.URL.String())
 	if code != 2 || !strings.Contains(errOut, "over the 10485760-byte limit") {
 		t.Errorf("exit %d, stderr %q; want 2 and the limit", code, errOut)
+	}
+}
+
+// plainSource ignores its context, like a local file that is being read.
+type plainSource struct{ content []byte }
+
+func (s plainSource) Open(context.Context, string) (io.ReadCloser, error) {
+	return io.NopCloser(bytes.NewReader(s.content)), nil
+}
+
+func TestCopyingPrimaryCanBeInterrupted(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	files := testrepo.Metadata(t, pkg("a", 1))
+	repomd, err := repo.ReadRepomd(bytes.NewReader(files[testrepo.RepomdPath]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := repomd.Primary()
+	m := &report.Metadata{}
+	_, err = loadPrimary(ctx, plainSource{files[testrepo.PrimaryPath]}, data, m)
+	if !errors.Is(err, context.Canceled) || m.Checksum == report.ChecksumOK {
+		t.Errorf("error = %v, checksum %q; want the copy itself cancelled", err, m.Checksum)
+	}
+}
+
+// TestMain lets the test binary act as rpmguard, to test main itself.
+func TestMain(m *testing.M) {
+	if os.Getenv("RPMGUARD_TEST_MAIN") == "1" {
+		main()
+	}
+	os.Exit(m.Run())
+}
+
+// rpmguard | head -1 must not replace our exit code with a signal's.
+func TestClosedPipe(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no SIGPIPE on Windows")
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = r.Close()
+	defer w.Close()
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-repo", testrepo.WriteDir(t, pkg("a", 1)))
+	cmd.Env = append(os.Environ(), "RPMGUARD_TEST_MAIN=1")
+	cmd.Stdout = w
+	if err := cmd.Run(); cmd.ProcessState.ExitCode() != 4 {
+		t.Errorf("exit %d (%v), want 4", cmd.ProcessState.ExitCode(), err)
 	}
 }

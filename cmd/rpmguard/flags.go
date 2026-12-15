@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/itfightclub/rpmguard/internal/check"
@@ -82,9 +83,25 @@ func parseFlags(args []string, stdout, stderr io.Writer) (options, error) {
 		}
 	}
 	if err != nil {
-		_, _ = stderr.Write(out.Bytes())
+		_, _ = io.WriteString(stderr, hideURLs(out.String(), args))
 	}
 	return opt, err
+}
+
+// hideURLs replaces URLs among args by their printable form in msg: package
+// flag repeats a value it can't parse, and a URL given to the wrong flag may
+// hold a password.
+func hideURLs(msg string, args []string) string {
+	for _, a := range args {
+		if name, value, ok := strings.Cut(a, "="); ok && strings.HasPrefix(name, "-") {
+			a = value
+		}
+		if strings.Contains(a, "://") {
+			a = strings.TrimLeft(a, "-")
+			msg = strings.ReplaceAll(msg, a, source.Display(a))
+		}
+	}
+	return msg
 }
 
 func (o options) validate(rest []string, allowHigh bool) error {

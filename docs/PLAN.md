@@ -172,7 +172,7 @@ internal/testrepo   test-only helper: builds a fake repo in t.TempDir() and serv
   can choose a stricter policy (same host only, or an allow-list).
 - **M5** reports, exit codes, `run()`, CLI goldens, README usage. Carried over from the M2/M3 reviews: map both
   `ErrTooLarge` sentinels; require decompressed size == `<open-size>`; fixed, tested JSON strings for `Status`
-  (`MarshalText`); `Unchecked` counts as Error (exit 3) on purpose; collapse repeated identical errors in reports;
+  (`MarshalText`); `Unchecked` counts as Error (exit 4) on purpose; collapse repeated identical errors in reports;
   show the final URL when a redirect led to a mirror (a 404 there is reported as Missing for the repo).
 - **M6** integration test + recorded fixtures + v0.1 release notes (tagging only when you say so).
 
@@ -273,5 +273,5 @@ Additional:
   the format hook; a deliberately broken `go vet` blocks `git commit`.
 - Per milestone: the outputs of the commands above are pasted in the conversation and summarized in AI-WORKFLOW.md.
 - v0.1 end-to-end: `go run ./cmd/rpmguard -repo https://repo.almalinux.org/almalinux/9/BaseOS/x86_64/os/ -limit 25`
-  exits 0; EPEL 9 (xz) and EPEL 10 (zst) with `-limit 25` exit 0; the same against a `testrepo` with one injected 404 exits 1 and shows that package as Missing; one
-  injected timeout exits 3 and shows Error, not Missing.
+  exits 0; EPEL 9 (xz) and EPEL 10 (zst) with `-limit 25` exit 0; the same against a `testrepo` with one injected 404 exits 5 and shows that package as Missing; one
+  injected timeout exits 4 and shows Error, not Missing. (Exit codes as revised in M5, see ADR 0004.)

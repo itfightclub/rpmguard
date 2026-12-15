@@ -191,7 +191,8 @@ func loadPrimary(ctx context.Context, src source.Source, data repo.Data, m *repo
 }
 
 // readRepomd returns repomd.xml if it makes sense: the primary is listed,
-// with a checksum, and no size is negative.
+// with a checksum, every file has a location, and no
+// size is negative.
 func readRepomd(ctx context.Context, src source.Source) (repo.Repomd, error) {
 	rc, err := src.Open(ctx, repomdHref)
 	if err != nil {
@@ -217,6 +218,9 @@ func readRepomd(ctx context.Context, src source.Source) (repo.Repomd, error) {
 		return repo.Repomd{}, fmt.Errorf("%s: primary: %w", repomdHref, err)
 	}
 	for _, d := range repomd.Data {
+		if d.Location.Href == "" {
+			return repo.Repomd{}, fmt.Errorf("%s: %s: no location", repomdHref, d.Type)
+		}
 		if d.Size < 0 || d.OpenSize < 0 {
 			return repo.Repomd{}, fmt.Errorf("%s: %s: negative size", repomdHref, d.Type)
 		}
@@ -228,10 +232,11 @@ func readRepomd(ctx context.Context, src source.Source) (repo.Repomd, error) {
 // size, except the primary, which is downloaded anyway. -limit is only about
 // packages.
 func checkFiles(ctx context.Context, opt options, repomd repo.Repomd, c check.Checker, rep *report.Report) error {
-	primary, _ := repomd.Primary()
 	var files []repo.Package
+	primarySeen := false
 	for _, d := range repomd.Data {
-		if d.Location == primary.Location {
+		if d.Type == "primary" && !primarySeen {
+			primarySeen = true // the one Primary returned; a second one is checked
 			continue
 		}
 		f := repo.Package{Name: d.Type, Path: d.Location.Href, Base: d.Location.Base, Size: d.Size}

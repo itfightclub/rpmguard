@@ -16,10 +16,10 @@ fetching only headers or file stats.
 ## How it works
 
 1. Read `repodata/repomd.xml` and find the location of the **primary** metadata.
-2. Fetch the primary metadata, check its size and checksum against `repomd.xml` before using it, then decompress
+2. Check that the other files it lists (`filelists`, `other`, `updateinfo` and so on) exist with the right size. They
+   are not downloaded.
+3. Fetch the primary metadata, check its size and checksum against `repomd.xml` before using it, then decompress
    it (gzip, xz or zstd) and stream it, so large repositories are never held in memory all at once.
-3. Check that the other files `repomd.xml` lists (`filelists`, `other`, `updateinfo` and so on) exist with the right
-   size. They are not downloaded.
 4. For each package entry, check the file:
    - **Remote repositories:** send an HTTP `HEAD` request and compare `Content-Length` with the size in the metadata.
    - **Local repositories:** `stat` the file under the repository root and compare its size. Nothing outside the
@@ -77,7 +77,7 @@ Higher means the run got further:
 | 5 | Broken packages: missing or wrong size |
 
 Definite problems win over 4: with a missing `filelists` file and a package that timed out, the exit code is 3. So 3 and
-5 mean the repository is broken, and 4 means try again later. The report lists everything found, whatever the code.
+5 mean the repository is broken, and 4 means rpmguard could not tell; trying again later often helps. The report lists everything found, whatever the code.
 
 If stdout is closed outright (`rpmguard ... >&-`), the report is lost without an error.
 

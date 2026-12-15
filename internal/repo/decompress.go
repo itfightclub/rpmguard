@@ -79,13 +79,13 @@ func Decompress(r io.Reader, href string, maxBytes int64) (io.ReadCloser, error)
 	case "gzip":
 		zr, err := gzip.NewReader(br)
 		if err != nil {
-			return nil, fmt.Errorf("decompress %s: %w", href, err)
+			return nil, decodeError(href, err)
 		}
 		dec, closeFn = zr, zr.Close
 	case "xz":
 		xr, err := xz.ReaderConfig{DictCap: maxDecoderWindow}.NewReader(br)
 		if err != nil {
-			return nil, fmt.Errorf("decompress %s: %w", href, err)
+			return nil, decodeError(href, err)
 		}
 		dec = xr
 	case "zstd":
@@ -94,7 +94,7 @@ func Decompress(r io.Reader, href string, maxBytes int64) (io.ReadCloser, error)
 		// ErrTooLarge; WithDecoderMaxMemory would report its own error.
 		zr, err := zstd.NewReader(br, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxWindow(maxDecoderWindow))
 		if err != nil {
-			return nil, fmt.Errorf("decompress %s: %w", href, err)
+			return nil, decodeError(href, err)
 		}
 		dec = zr
 		closeFn = func() error { zr.Close(); return nil }
@@ -122,7 +122,7 @@ func checkMagic(f format, head []byte) error {
 		// come later: let ReadPackages judge, it reports "empty or truncated"
 		// or a syntax error.
 		trimmed := bytes.TrimLeft(bytes.TrimPrefix(head, []byte("\xef\xbb\xbf")), " \t\r\n")
-		if len(trimmed) == 0 || trimmed[0] == '<' {
+		if len(trimmed) == 0 || trimmed[0] == '<' || isUTF16(head) { // ReadPackages names UTF-16
 			return nil
 		}
 		return fmt.Errorf("content doesn't look like XML%s", looksLike(head))
@@ -171,14 +171,21 @@ func (l *limitedReadCloser) Read(p []byte) (int, error) {
 	if l.remaining < 0 {
 		return n + int(l.remaining), fmt.Errorf("decompress %s: %w", l.href, ErrTooLarge)
 	}
-	var dict *lzma.ErrDictSize
-	switch {
-	case errors.Is(err, zstd.ErrWindowSizeExceeded), errors.As(err, &dict):
-		err = fmt.Errorf("decompress %s: %w: %w", l.href, ErrUnsupported, err)
-	case err != nil && !errors.Is(err, io.EOF):
-		err = fmt.Errorf("decompress %s: %w", l.href, err)
+	if err != nil && !errors.Is(err, io.EOF) {
+		err = decodeError(l.href, err)
 	}
 	return n, err
 }
 
 func (l *limitedReadCloser) Close() error { return l.close() }
+
+// decodeError wraps an error from a decoder, as ErrUnsupported if the data
+// may be fine but is over our window cap or uses a filter the library lacks.
+func decodeError(href string, err error) error {
+	var dict *lzma.ErrDictSize
+	if errors.Is(err, zstd.ErrWindowSizeExceeded) || errors.As(err, &dict) ||
+		strings.Contains(err.Error(), "unsupported filter") { // the xz library has no error type for it
+		return fmt.Errorf("decompress %s: %w: %w", href, ErrUnsupported, err)
+	}
+	return fmt.Errorf("decompress %s: %w", href, err)
+}

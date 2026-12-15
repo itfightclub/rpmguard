@@ -99,7 +99,7 @@ func TestLoadPrimaryLimits(t *testing.T) {
 	for _, openSize := range []int64{d.OpenSize, 0} {
 		d.OpenSize = openSize
 		_, err := load(gz, d, t.TempDir(), 1<<20, tooSmall)
-		if !errors.Is(err, ErrTooLarge) || errors.Is(err, ErrSizeMismatch) {
+		if !errors.Is(err, ErrTooLarge) || errors.Is(err, ErrSizeMismatch) || errors.Is(err, ErrMalformed) {
 			t.Errorf("open-size %d: error = %v, want ErrTooLarge only", openSize, err)
 		}
 	}
@@ -142,6 +142,8 @@ func TestLoadPrimaryMalformed(t *testing.T) {
 		"HTML":               {`<html></html>`, ErrMalformed},
 		"says 1661, has 0":   {`<metadata ` + ns + ` packages="1661"></metadata>`, ErrMalformed},
 		"count not a number": {`<metadata ` + ns + ` packages="many"></metadata>`, ErrMalformed},
+		"XML 1.1":            {`<?xml version="1.1"?><metadata ` + ns + `></metadata>`, ErrUnsupported},
+		"UTF-16":             {"\xff\xfe<\x00m\x00", ErrUnsupported},
 		"encoding":           {`<?xml version="1.0" encoding="latin1"?><metadata ` + ns + `></metadata>`, ErrUnsupported},
 	} {
 		d, gz := loadEntry(t, []byte(tc.data))
@@ -181,4 +183,29 @@ func TestLoadCanceled(t *testing.T) {
 		t.Errorf("copy: error = %v, want context.Canceled", err)
 	}
 	assertEmpty(t, dir, "after a cancelled load")
+}
+
+// A disk error says nothing about the repository, and a failed load must not
+// leak the open file (on Windows: the file itself).
+func TestLoadPrimaryDiskErrorAndCleanup(t *testing.T) {
+	d, gz := loadEntry(t, fixture(t))
+	s, err := Spool(bytes.NewReader(gz), d, t.TempDir(), 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = s.f.Close() // every read fails from now on
+	if _, err := LoadPrimary(t.Context(), s, d, 1<<20); err == nil || errors.Is(err, ErrMalformed) {
+		t.Errorf("disk error: error = %v, want one that isn't ErrMalformed", err)
+	}
+
+	if s, err = Spool(bytes.NewReader(gz), d, t.TempDir(), 1<<20); err != nil {
+		t.Fatal(err)
+	}
+	d.OpenSize++
+	if _, err := LoadPrimary(t.Context(), s, d, 1<<20); !errors.Is(err, ErrSizeMismatch) {
+		t.Fatalf("error = %v, want ErrSizeMismatch", err)
+	}
+	if _, err := s.f.Stat(); !errors.Is(err, os.ErrClosed) {
+		t.Errorf("after a failed load: Stat error = %v, want the file closed", err)
+	}
 }
