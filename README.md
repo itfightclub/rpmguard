@@ -54,10 +54,11 @@ rpmguard -repo /srv/repos/myrepo -format json
 | `-format` | `text` | `text` or `json` |
 | `-limit` | `0` | Check only the first N packages; 0 means all. The metadata files are always checked |
 | `-quiet` | off | Print only the summary line (text format), and no progress |
+| `-version` | | Print the version and exit |
 | `-rate` | `10` | Most requests per second to any one host, or `unlimited` |
 | `-concurrency` | `3` | Checks to run at the same time, at most 32 |
 | `-allow-high-concurrency` | off | Allow more than 32 (up to 1024). Only for servers you run yourself |
-| `-timeout` | `30s` | How long to wait for an answer to one request |
+| `-timeout` | `30s` | How long to wait for an answer to one request, or for more data in a download |
 | `-retries` | `1` | How often to repeat a package or file check after a timeout or server error, 0 to 10. Metadata downloads are not retried |
 | `-max-redirects` | `6` | Redirects to follow for one request, 0 to 20 |
 | `-require-checksum` | off | Refuse primary metadata without a checksum in `repomd.xml`, or with only md5 |

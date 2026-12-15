@@ -435,3 +435,33 @@ damaged `updateinfo` of the right size is found. Built as its own change before 
 
 **Author decided:** follow dnf by default, with flags for the settings. Claude proposed, and the author accepted, two
 exceptions: fewer retries than dnf, and reporting metadata that contradicts itself.
+
+## 2026-12-15: M6, real mirrors, recorded metadata, release notes  (Claude Opus 5.5)
+
+**Asked:** first the checksum check of the small metadata files, then M6 from the plan.
+
+**Built:** `6dc24cf..`: the checksum check (new status `checksum_mismatch`); recorded metadata from AlmaLinux 9, EPEL 9
+and EPEL 10; `TestPublicMirrors`, which is opt-in and has a workflow started by hand; CHANGELOG.md; `-version`. The
+recorded package lists were compared with a separate parser (Python), because golden files written by the code under test
+only prove that it doesn't change. A full run over AlmaLinux 9 BaseOS found 1740 of 1740 packages OK in 3 min 18 s.
+
+**Review pass:** a fresh subagent reviewed both. 4 medium and 7 low findings, no release blocker. Claude reproduced the
+main ones and proposed a fix or a documented gap for each, and the author agreed to all.
+
+**AI got wrong, and how it was caught (by that review):**
+
+- **The new downloads ignored the project's own politeness rules.** They skipped the rate limit (21 requests per second
+  instead of 10 with many files) and carried on after a 429, while the release notes written the same day said rpmguard
+  honours `Retry-After`. They now share the limits of the checks.
+- **The real-mirror test was nearly useless.** "Don't fail because a mirror is unhealthy" had become "pass with half the
+  packages missing", and with every checksum wrong. The reviewer broke the program on purpose to show it. The test now
+  fails for that, checked the same way.
+- A server could send 1 GB for a file listed as 3 bytes, and the result was then "could not check", not "wrong size".
+- Two entries of one type with different checksums passed, but dnf refuses them.
+- A stalled download could hang for ten minutes, the primary included.
+- `go install` builds called themselves `rpmguard/dev`, so a mirror admin couldn't tell the version.
+- Four deliberate breakages passed all tests; each now has one that fails. One of Claude's own follow-up sabotages
+  matched nothing and so proved nothing; it was noticed because the test passed.
+
+**Author decided:** download and verify the small files, so a damaged one is found; add a `-version` flag. Tagging v0.1
+is left to the author.

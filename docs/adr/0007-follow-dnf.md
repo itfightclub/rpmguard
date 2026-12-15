@@ -30,6 +30,8 @@ where dnf carries on. Differences can be set with flags.
 | Text of the metadata checksum | compared exactly, so upper-case hex or spaces never match | the same: broken metadata (exit 3) | |
 | Package `<checksum>` with an unknown type or invalid value | libsolv refuses the whole primary | the same: broken metadata (exit 3) | |
 | Location of files dnf downloads | must be in `repodata/` or the repository root (librepo `yum.c`) | the same: `repomd.xml` is not valid (exit 2) | |
+| Two entries of one type, different checksums | one file is compared with both, so it fails (librepo `yum.c`, `lr_yum_check_repo_checksums`) | the same: broken metadata (exit 3) | |
+| Download that stalls | ends after `timeout` (below 1,000 bytes per second) | ends after `-timeout` without any data | `-timeout` |
 | Compression | gz, xz, zst, bz2, lzma, zck, depending on the build | gz, xz, zst, bz2; others are "could not check" | |
 | `xml:base` on the primary | followed | followed for remote repositories | |
 | Package size differs from `Content-Length` | the download fails | wrong size (exit 5) | |
@@ -45,8 +47,11 @@ and contains none is just an empty repository to it.
 
 Cases where dnf fails and rpmguard doesn't say so, or the other way round:
 
-- **A damaged `_zck` file, or a second `primary` entry, with the right size.** They are only checked for existence and
-  size. With `-strict=false`, another size is "could not check": the size in `repomd.xml` may be what's wrong.
+- **A damaged `_zck` file with the right size.** These are only checked for existence and size. With `-strict=false`,
+  another size is "could not check": the size in `repomd.xml` may be what's wrong.
+- Two entries of one type whose checksums are of different kinds (sha1 and sha256), or where only one has a checksum.
+- A location that starts with `/`, such as `/repodata/x`: librepo seems to accept it, rpmguard refuses it. No tool is
+  known to write these.
 - Damaged files that dnf only downloads when needed, such as `filelists`, if the size is right. They are the largest
   ones, so they are not downloaded.
 - A file named `.gz` that isn't compressed: libsolv reads it, rpmguard calls it broken.

@@ -24,7 +24,7 @@ Settled in M5 (the author approved samples of both formats first):
   print thousands of lines. Missing and wrong-size packages are always listed in full. JSON lists everything.
 - JSON is printed for every run that gets past flag parsing, also if it can't start; `error` says why and `complete`
   is false. A mistyped flag only prints to stderr.
-- Both formats name the hosts contacted for packages and the final URL of a redirected one: rpmguard follows
+- Both formats name the hosts contacted (for packages, and since M6 also for metadata files) and the final URL of a redirected one: rpmguard follows
   redirects and `xml:base` to any http(s) host, so the reader should see where the answer came from.
 - Metadata files other than the primary have their own sections in text, and `metadata.files` and
   `metadata.problems` in JSON, so `summary` and `problems` stay about packages.

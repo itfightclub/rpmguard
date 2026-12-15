@@ -15,7 +15,7 @@ without downloading them.
 - Checks every other file `repomd.xml` lists, and compares the checksum of the small ones dnf always uses (`updateinfo`,
   `group`, `modules`, `prestodelta`).
 - Keeps "missing" apart from "could not check", in the report and in the exit code.
-- Prints text for people or JSON for scripts.
+- Prints text for people or JSON for scripts. `-version` prints the version.
 - Goes easy on servers: 10 requests per second, 3 at a time, honours `Retry-After`, and stops calling a host that keeps
   failing.
 - Follows dnf's rules for redirects, timeouts and checksums ([ADR 0007](docs/adr/0007-follow-dnf.md)).

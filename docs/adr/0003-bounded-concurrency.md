@@ -56,8 +56,9 @@ Behaviour:
   rate, so about 50 successes get it back from half.
 - With more `-retries`, the wait doubles each time up to 30 s, and a package gets only one retry after a
   `Retry-After` pause, so one bad package can't hold the whole host.
-- Downloads of metadata (`repomd.xml`, the primary and up to four small files, ADR 0007) use the same limited
-  connections, but not the rate limit or retries. The small files are only downloaded after their `HEAD` check passed.
+- Downloads of metadata (the primary and the small files, ADR 0007) share the rate limit, pauses and circuit breaker
+  with the checks (M6 review: they ignored a 429 at first). They are not retried. The small files are only downloaded
+  after their `HEAD` check passed. Only `repomd.xml`, the first request of a run, is outside the limiter.
 - Circuit breaker: the first two failed attempts of a package count, so many retries of a few bad packages don't stop
   a healthy host; a definite answer resets the
   count. A stopped host also refuses redirects to it.
@@ -74,9 +75,9 @@ Behaviour:
   server.
 - The CLI (M5) enforces the ceiling of 32 (1024 with the override) and refuses `-rate 0` and `-rate inf`; only the word `unlimited` turns the
   limit off.
-- `-timeout` bounds connecting and waiting for an answer. Downloading the metadata itself may take up to 10 minutes,
-  since a large primary on a slow link takes longer than any one answer should. Metadata requests (two per run) are
-  outside the rate limiter.
+- `-timeout` bounds connecting and waiting for an answer. Downloading a metadata file may take up to 10 minutes,
+  since a large primary on a slow link takes longer than any one answer should, but ends when no data arrives for
+  `-timeout` (M6 review).
 
 ## Consequences
 

@@ -22,6 +22,8 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27.5"
+      # A renamed test would otherwise pass with "no tests to run".
+      - run: go test -tags integration ./cmd/rpmguard -list TestPublicMirrors | grep -x TestPublicMirrors
       - run: go test -count=1 -tags integration ./cmd/rpmguard -run TestPublicMirrors -v
         env:
           RPMGUARD_INTEGRATION: "1"
