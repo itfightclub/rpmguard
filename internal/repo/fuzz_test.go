@@ -3,6 +3,7 @@ package repo
 import (
 	"bytes"
 	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -52,6 +53,13 @@ func FuzzReadPackages(f *testing.F) {
 
 func FuzzReadRepomd(f *testing.F) {
 	if b, err := os.ReadFile("testdata/repomd.xml"); err == nil {
+		f.Add(b)
+	}
+	for _, r := range recordedRepos {
+		b, err := os.ReadFile(filepath.Join(recordedDir, r.name, "repodata", "repomd.xml"))
+		if err != nil {
+			f.Fatal(err)
+		}
 		f.Add(b)
 	}
 	f.Add([]byte(`<repomd><data type="primary"><location href="repodata/p.xml.gz"/></data></repomd>`))

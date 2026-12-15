@@ -1,6 +1,10 @@
 # golangci-lint v2 configuration. Run: golangci-lint run ./...   Format: golangci-lint fmt
 version: "2"
 
+run:
+  # Check the opt-in tests too; nothing else compiles them in CI.
+  build-tags: [integration]
+
 linters:
   # standard = errcheck, govet, ineffassign, staticcheck, unused
   default: standard
