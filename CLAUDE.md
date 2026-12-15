@@ -6,7 +6,7 @@ See [README.md](README.md) for the user-facing design, [docs/PLAN.md](docs/PLAN.
 milestones, and [docs/adr/](docs/adr/) for decisions. The project is also a public record of AI-assisted development:
 [docs/AI-WORKFLOW.md](docs/AI-WORKFLOW.md) logs each milestone honestly, mistakes included.
 
-## Status: M0-M5 done; M6 next (integration tests, recorded fixtures, v0.1 release notes)
+## Status: M0-M6 built; v0.1 not tagged (the author does that)
 
 The CLI works end to end: `cmd/rpmguard` (`run` in main.go, flags.go, progress.go) wires `source` -> `repo.Spool`,
 `repo.LoadPrimary` -> `check.Run` -> `report.Report`. This looks like a learning project, so keep changes small and
@@ -22,8 +22,7 @@ golangci-lint fmt                                # gofmt + goimports
 go test -race ./...
 go test ./internal/repo -run TestReadRepomd -v   # single test
 go test ./internal/report ./cmd/rpmguard -update # regenerate golden files, then review the diff
-# planned, not yet available:
-# RPMGUARD_INTEGRATION=1 go test -tags integration ./...   # opt-in, public mirrors (M6)
+RPMGUARD_INTEGRATION=1 go test -tags integration ./cmd/rpmguard -run TestPublicMirrors -v   # opt-in, public mirrors
 go run ./cmd/rpmguard -repo <url-or-dir> [-format text|json] [-limit N]
 ```
 
@@ -125,7 +124,10 @@ parse once as a dry run (`repo.LoadPrimary`) -> `PrimaryFile.Packages(visit)` ->
   `internal/repo/testdata/repomd.xml`). Add small `primary.xml` fixtures for parser tests; tiny inline XML strings
   are fine for edge cases (see `TestPrimaryMissing`).
 - Tests use `t.Fatal` for setup failures and `t.Errorf` for field comparisons, in the form `got = %q, want %q`.
-- Golden files (`testdata/*.golden`) pin report and CLI output. Planned (M6): recorded fixtures from real public repos in `internal/repo/testdata/recorded/` with a README noting source URL and date.
+- Golden files (`testdata/*.golden`) pin report and CLI output.
+- Recorded metadata from real public repos is in `internal/repo/testdata/recorded/`; its README says what was changed and
+  how to record again (`TestRecord`, build tag `integration`, `-record`).
+- User-visible changes go in `CHANGELOG.md`.
 
 ## Repo housekeeping
 

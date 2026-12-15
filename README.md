@@ -3,8 +3,8 @@
 RPMGuard checks RPM repository metadata and package files for availability and basic validity, using HTTP HEAD requests
 for remote repositories or direct filesystem checks for local repositories—without downloading the RPMs.
 
-> **Status: early development**, no release yet. The checks, reports and command line below work; integration tests
-> against public mirrors and the v0.1 release are still to come ([plan](docs/PLAN.md)).
+> **Status:** v0.1 is ready but not released yet. See the [changelog](CHANGELOG.md) for what it does and doesn't do, and
+> the [plan](docs/PLAN.md) for what may come later.
 
 ## Why
 
@@ -173,7 +173,12 @@ go vet ./...
 go test ./...
 # after an intended change to the output, rewrite the golden files and review the diff
 go test ./internal/report ./cmd/rpmguard -update
+# opt-in: run against public mirrors (25 packages each, with the default rate limit)
+RPMGUARD_INTEGRATION=1 go test -tags integration ./cmd/rpmguard -run TestPublicMirrors -v
 ```
+
+The other tests never use the network. They read [recorded metadata](internal/repo/testdata/recorded/README.md) from
+AlmaLinux and EPEL.
 
 Contribution guidelines:
 
