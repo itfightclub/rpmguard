@@ -58,6 +58,9 @@ var checksumTypes = map[string]struct {
 // Consumers must read to EOF for the check to happen: data seen before EOF
 // is not yet verified.
 //
+// The comparison is of the exact text, as in librepo: upper-case hex or
+// whitespace around it never matches, because dnf would refuse it (ADR 0007).
+//
 // It returns an error straight away if sum is not usable: an unknown or
 // refused type, or a value that isn't hex of the right length.
 func NewVerifyingReader(r io.Reader, sum Checksum) (io.Reader, error) {
@@ -70,7 +73,7 @@ func NewVerifyingReader(r io.Reader, sum Checksum) (io.Reader, error) {
 	if _, err := hex.DecodeString(want); err != nil || len(want) != 2*h.Size() {
 		return nil, fmt.Errorf("invalid %s checksum %q: want %d hex digits", t.name, sum.Value, 2*h.Size())
 	}
-	return &verifyingReader{r: r, h: h, typ: t.name, want: want}, nil
+	return &verifyingReader{r: r, h: h, typ: t.name, want: sum.Value}, nil
 }
 
 type verifyingReader struct {

@@ -630,6 +630,12 @@ func TestLikeDnf(t *testing.T) {
 		{"wrong size", with("<size>", "<size>1"), nil, 3, "size mismatch"},
 		{"wrong size, lenient", with("<size>", "<size>1"), []string{"-strict=false"}, 0, "Checked 1 package: 1 ok"},
 		{"wrong open-size, lenient", with("<open-size>", "<open-size>1"), []string{"-strict=false"}, 0, "Checked 1 package: 1 ok"},
+		{"filelists outside repodata", with(testrepo.OtherPath, "other/filelists"), nil, 3, "METADATA MISSING (1)"}, // dnf may never look
+		{"size not a number", with("<size>9<", "<size>big<"), nil, 2, "size"},
+		{"size not a number, lenient", with("<size>9<", "<size>big<"), []string{"-strict=false"}, 0, "Checked 1 package: 1 ok"},
+		{"filelists without location, lenient", with(` href="`+testrepo.OtherPath+`"`, ""), []string{"-strict=false"}, 0, "Checked 1 package: 1 ok"},
+		{"primary outside repodata", with(`href="repodata/primary`, `href="meta/primary`), nil, 2, "repodata/"},
+		{"primary outside repodata, lenient", with(`href="repodata/primary`, `href="repodata/x/primary`), []string{"-strict=false"}, 2, "repodata/"},
 		{"no filelists", noFilelists, nil, 3, "METADATA MISSING (1)"},
 		{"no filelists, lenient", noFilelists, []string{"-strict=false"}, 0, "Checked 1 package: 1 ok"},
 	} {
@@ -645,21 +651,49 @@ func TestLikeDnf(t *testing.T) {
 	}
 }
 
-// -strict=false still checks the files dnf does download, but only whether
-// they are there.
+// -strict=false checks exactly the files dnf downloads. One with another
+// size can't match its checksum, which dnf would notice.
 func TestLenientChecksDnfFiles(t *testing.T) {
-	tr := testrepo.New(t)
-	tr.Publish(t, pkg("a", 1))
-	s := string(testrepo.Metadata(t, pkg("a", 1))[testrepo.RepomdPath])
-	tr.Handle(testrepo.RepomdPath, testrepo.Content([]byte(strings.Replace(s, `type="filelists"`, `type="updateinfo"`, 1))))
-	args := fast("-repo", tr.URL.String(), "-strict=false")
-	tr.Handle(testrepo.OtherPath, testrepo.File(4))
-	if code, out, _ := rpmguard(t.Context(), args...); code != 0 || strings.Contains(out, "METADATA") {
-		t.Errorf("wrong size: exit %d, stdout %q; want 0 and no note about it", code, out)
+	type entry struct {
+		typ string
+		h   http.HandlerFunc
 	}
-	tr.Handle(testrepo.OtherPath, testrepo.Status(http.StatusNotFound))
-	if code, out, _ := rpmguard(t.Context(), args...); code != 3 {
-		t.Errorf("missing: exit %d, stdout %q; want 3", code, out)
+	ok, gone, short := testrepo.File(9), testrepo.Status(http.StatusNotFound), testrepo.File(4)
+	for _, tc := range []struct {
+		name    string
+		entries []entry
+		code    int
+	}{
+		{"all fine", []entry{{"updateinfo", ok}}, 0},
+		{"updateinfo", []entry{{"updateinfo", gone}}, 3},
+		{"modules", []entry{{"modules", gone}}, 3},
+		{"prestodelta", []entry{{"prestodelta", gone}}, 3},
+		{"group_gz", []entry{{"group_gz", gone}}, 3},
+		{"group alone", []entry{{"group", gone}}, 3},
+		{"group is replaced by group_gz", []entry{{"group", gone}, {"group_gz", ok}}, 0},
+		{"zchunk", []entry{{"updateinfo", ok}, {"updateinfo_zck", gone}}, 3},
+		{"zchunk primary", []entry{{"primary_zck", gone}}, 3},
+		{"second primary", []entry{{"primary", gone}}, 3},
+		{"not used by dnf", []entry{{"filelists", gone}, {"other", gone}, {"primary_db", gone}}, 0},
+		{"other size", []entry{{"updateinfo", short}}, 4},
+		{"other size, no checksum", []entry{{"modules", short}}, 0},
+	} {
+		tr := testrepo.New(t)
+		tr.Publish(t, pkg("a", 1))
+		s := string(testrepo.Metadata(t, pkg("a", 1))[testrepo.RepomdPath])
+		extra := ""
+		for i, e := range tc.entries {
+			path := fmt.Sprintf("repodata/x%d", i)
+			tr.Handle(path, e.h)
+			extra += fmt.Sprintf(`<data type="%s"><checksum type="sha256">00</checksum><location href="%s"/><size>9</size></data>`, e.typ, path)
+		}
+		if strings.HasSuffix(tc.name, "no checksum") {
+			extra = strings.Replace(extra, `<checksum type="sha256">00</checksum>`, "", 1)
+		}
+		tr.Handle(testrepo.RepomdPath, testrepo.Content([]byte(strings.Replace(s, "</repomd>", extra+"</repomd>", 1))))
+		if code, out, errOut := rpmguard(t.Context(), fast("-repo", tr.URL.String(), "-strict=false")...); code != tc.code {
+			t.Errorf("%s: exit %d, stdout %q, stderr %q; want %d", tc.name, code, out, errOut, tc.code)
+		}
 	}
 }
 

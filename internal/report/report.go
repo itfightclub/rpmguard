@@ -16,7 +16,7 @@ import (
 const (
 	ChecksumOK          = "ok"
 	ChecksumMismatch    = "mismatch"
-	ChecksumNotVerified = "not_verified" // not fetched, or not the right size
+	ChecksumNotVerified = "not_verified" // not fetched, not the right size, or no checksum given
 )
 
 // Metadata describes the repository metadata the run is based on.

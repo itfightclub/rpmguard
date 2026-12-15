@@ -3,6 +3,7 @@ package repo
 import (
 	"encoding/xml"
 	"io"
+	"strconv"
 	"strings"
 )
 
@@ -24,11 +25,39 @@ type Data struct {
 	Type     string   `xml:"type,attr"`
 	Checksum Checksum `xml:"checksum"`
 	Location Location `xml:"location"`
-	Size     int64    `xml:"size"` // compressed size; 0 if absent
+	Size     int64    `xml:"-"` // compressed size; 0 if absent, -1 if not a valid number
 
 	// Size and checksum of the decompressed content.
-	OpenSize     int64    `xml:"open-size"` // 0 if absent
+	OpenSize     int64    `xml:"-"` // like Size
 	OpenChecksum Checksum `xml:"open-checksum"`
+}
+
+// UnmarshalXML decodes the sizes as text first, so that a bad number is left
+// to the caller to judge: dnf doesn't look at them.
+func (d *Data) UnmarshalXML(dec *xml.Decoder, start xml.StartElement) error {
+	type plain Data // without this method
+	x := struct {
+		*plain
+		SizeText     string `xml:"size"`
+		OpenSizeText string `xml:"open-size"`
+	}{plain: (*plain)(d)}
+	if err := dec.DecodeElement(&x, &start); err != nil {
+		return err
+	}
+	d.Size, d.OpenSize = parseSize(x.SizeText), parseSize(x.OpenSizeText)
+	return nil
+}
+
+func parseSize(s string) int64 {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0
+	}
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil || n < 0 {
+		return -1
+	}
+	return n
 }
 
 type Checksum struct {

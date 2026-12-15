@@ -63,7 +63,7 @@ func (p *PrimaryFile) load(ctx context.Context, openSize, maxOpenBytes int64) er
 	switch {
 	case ctx.Err() != nil:
 		return ctx.Err()
-	case openSize > 0 && errors.Is(err, ErrTooLarge):
+	case openSize > 0 && errors.Is(err, ErrTooLarge) && !errors.Is(err, errElementTooLarge):
 		return fmt.Errorf("%s: %w: more than the %d decompressed bytes repomd gives", p.href, ErrSizeMismatch, openSize)
 	case errors.Is(err, ErrTooLarge), errors.Is(err, ErrUnsupported), errors.As(err, &disk):
 		return err
@@ -98,7 +98,7 @@ func (p *PrimaryFile) read(ctx context.Context, visit func(Package) error) (int6
 		return 0, err
 	}
 	defer dec.Close()
-	c := &countingReader{r: dec}
+	c := &countingReader{r: WithContext(ctx, dec)}
 	err = ReadPackages(c, visit)
 	if p.ignoreCount && errors.Is(err, ErrPackageCount) {
 		err = nil

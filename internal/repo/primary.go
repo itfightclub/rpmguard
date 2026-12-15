@@ -75,7 +75,8 @@ var ErrPackageCount = errors.New("wrong package count in the primary metadata")
 //   - a package without exactly one name, arch, version (ver and rel) and
 //     <location href>, with a repeated element, or with an invalid size.
 func ReadPackages(r io.Reader, visit func(Package) error) error {
-	br := bufio.NewReader(r)
+	budget := &budgetReader{r: r, left: maxElement}
+	br := bufio.NewReader(budget)
 	if head, _ := br.Peek(2); isUTF16(head) { // a read error comes back below
 		return fmt.Errorf("%w: encoding UTF-16: primary metadata must be UTF-8", ErrUnsupported)
 	}
@@ -89,12 +90,13 @@ func ReadPackages(r io.Reader, visit func(Package) error) error {
 	sawRoot := false // an empty or cut-off file may have no root element at all
 
 	for {
+		budget.left = maxElement
 		tok, err := dec.Token()
 		if errors.Is(err, io.EOF) {
 			if !sawRoot {
 				return errors.New("no <metadata> element: empty or truncated primary metadata")
 			}
-			if declared != "" && declared != strconv.Itoa(n) {
+			if declared != "" && !sameCount(declared, n) {
 				return fmt.Errorf("%w: it says it lists %.20q, but has %d", ErrPackageCount, declared, n)
 			}
 			return nil
@@ -146,9 +148,37 @@ func ReadPackages(r io.Reader, visit func(Package) error) error {
 	}
 }
 
+func sameCount(declared string, n int) bool {
+	d, err := strconv.Atoi(declared)
+	return err == nil && d == n
+}
+
+// maxElement caps one element or run of text in the primary metadata:
+// encoding/xml keeps it in memory, and a few hundred compressed bytes can
+// hold gigabytes of spaces. The largest package in
+// AlmaLinux 9 BaseOS takes 1.2 MB (2026-12-15).
+const maxElement = 16 << 20
+
+var errElementTooLarge = fmt.Errorf("one element is over %d bytes: %w", maxElement, ErrTooLarge)
+
 // isUTF16 reports whether head starts with a UTF-16 byte order mark.
 func isUTF16(head []byte) bool {
 	return bytes.HasPrefix(head, []byte{0xff, 0xfe}) || bytes.HasPrefix(head, []byte{0xfe, 0xff})
+}
+
+// budgetReader fails with ErrTooLarge once left bytes have been read.
+type budgetReader struct {
+	r    io.Reader
+	left int64
+}
+
+func (b *budgetReader) Read(p []byte) (int, error) {
+	if b.left <= 0 {
+		return 0, errElementTooLarge
+	}
+	n, err := b.r.Read(p)
+	b.left -= int64(n)
+	return n, err
 }
 
 func (xp xmlPackage) toPackage() (Package, error) {
@@ -194,10 +224,13 @@ func (xp xmlPackage) toPackage() (Package, error) {
 
 	checksum, checksumType := "", ""
 	if len(xp.Checksum) == 1 {
-		checksum = strings.TrimSpace(xp.Checksum[0].Value)
-		if checksum != "" {
-			checksumType = xp.Checksum[0].Type
+		// libsolv refuses the whole file for one checksum it can't read, so
+		// dnf couldn't use the repository.
+		c := Checksum{Type: xp.Checksum[0].Type, Value: xp.Checksum[0].Value}
+		if _, err := NewVerifyingReader(nil, c); err != nil || c.Value != strings.TrimSpace(c.Value) {
+			return Package{}, fmt.Errorf("invalid %.20q checksum %.140q", c.Type, c.Value)
 		}
+		checksum, checksumType = c.Value, c.Type
 	}
 
 	return Package{

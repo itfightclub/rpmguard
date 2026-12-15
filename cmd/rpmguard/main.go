@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path"
 	"slices"
 	"strings"
 	"syscall"
@@ -256,27 +257,49 @@ func readRepomd(ctx context.Context, src source.Source, opt options) (repo.Repom
 	}
 	for i := range repomd.Data {
 		d := &repomd.Data[i]
+		byDnf := usedByDnf(repomd, d.Type)
 		if !opt.strict {
-			d.Size, d.OpenSize = 0, 0 // dnf doesn't compare them
+			if !byDnf {
+				continue
+			}
+			if d.Type == "primary" || d.Size < 0 {
+				d.Size, d.OpenSize = 0, 0 // dnf doesn't compare them
+			}
 		}
-		if d.Location.Href == "" {
+		dir := path.Dir(d.Location.Href)
+		switch {
+		case d.Location.Href == "":
 			return repo.Repomd{}, fmt.Errorf("%s: %s: no location", repomdHref, d.Type)
-		}
-		if d.Size < 0 || d.OpenSize < 0 {
-			return repo.Repomd{}, fmt.Errorf("%s: %s: negative size", repomdHref, d.Type)
+		case byDnf && dir != "repodata" && dir != ".":
+			// librepo refuses the repository: "Invalid path".
+			return repo.Repomd{}, fmt.Errorf("%s: %s: location %q is not directly in repodata/", repomdHref, d.Type, d.Location.Href)
+		case d.Size < 0 || d.OpenSize < 0:
+			return repo.Repomd{}, fmt.Errorf("%s: %s: invalid size", repomdHref, d.Type)
 		}
 	}
 	return repomd, nil
 }
 
-// dnfFiles are the files dnf 4 downloads by default besides the primary
-// (Repo::Impl::lrHandleInitBase in libdnf). Without one of them, dnf fails.
-var dnfFiles = []string{"group", "group_gz", "modules", "prestodelta", "updateinfo"}
+// dnfTypes are the files dnf 4 downloads by default (lrHandleInitBase in
+// libdnf). Without one of them, dnf fails.
+var dnfTypes = []string{"primary", "group_gz", "modules", "prestodelta", "updateinfo"}
+
+// usedByDnf reports whether dnf downloads the files of this type in repomd.
+// "group" only counts if there is no "group_gz". A "_zck" file replaces the
+// plain one if dnf is built with zchunk, so both are needed.
+func usedByDnf(repomd repo.Repomd, typ string) bool {
+	if typ == "group" {
+		return !slices.ContainsFunc(repomd.Data, func(d repo.Data) bool { return d.Type == "group_gz" })
+	}
+	return slices.Contains(dnfTypes, strings.TrimSuffix(typ, "_zck"))
+}
+
+var errOtherSize = errors.New("not the size in repomd.xml, so the checksum dnf compares can't be right either")
 
 // checkFiles checks that the files repomd.xml lists exist with the right
 // size, except the primary, which is downloaded anyway. -limit is only about
-// packages. Without opt.strict, only dnfFiles are checked, and only that
-// they exist.
+// packages. Without opt.strict, only the files dnf downloads are checked,
+// and a wrong size only says that dnf may refuse the file.
 func checkFiles(ctx context.Context, opt options, repomd repo.Repomd, c check.Checker, rep *report.Report) error {
 	var files []repo.Package
 	primarySeen := false
@@ -285,10 +308,10 @@ func checkFiles(ctx context.Context, opt options, repomd repo.Repomd, c check.Ch
 			primarySeen = true // the one Primary returned; a second one is checked
 			continue
 		}
-		if !opt.strict && !slices.Contains(dnfFiles, d.Type) {
+		if !opt.strict && !usedByDnf(repomd, d.Type) {
 			continue
 		}
-		f := repo.Package{Name: d.Type, Path: d.Location.Href, Base: d.Location.Base, Size: d.Size}
+		f := repo.Package{Name: d.Type, Path: d.Location.Href, Base: d.Location.Base, Size: d.Size, Checksum: d.Checksum.Value}
 		if f.Size == 0 {
 			f.Size = -1 // repomd gives none
 		}
@@ -303,8 +326,15 @@ func checkFiles(ctx context.Context, opt options, repomd repo.Repomd, c check.Ch
 		return nil
 	}
 	return runChecks(ctx, opt, "metadata files", len(files), produce, c, func(r check.Result) {
-		if !opt.strict && r.Exists() {
-			r.Status = check.OK
+		if !opt.strict {
+			switch {
+			case r.Status == check.SizeMismatch && r.Package.Checksum != "":
+				// Either the size or the file is wrong. dnf only fails for
+				// the second, and telling them apart needs a download.
+				r.Status, r.Err = check.Error, errOtherSize
+			case r.Exists():
+				r.Status = check.OK
+			}
 		}
 		rep.AddFile(r)
 	})

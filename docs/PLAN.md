@@ -84,7 +84,7 @@ reject HEAD.
 ### CLI
 
 ```text
-rpmguard -repo <url|dir|file://...> [-format text|json] [-concurrency 3] [-rate 10] [-timeout 15s]
+rpmguard -repo <url|dir|file://...> [-format text|json] [-concurrency 3] [-rate 10] [-timeout 30s]
          [-limit 0 (all)] [-quiet]
 ```
 

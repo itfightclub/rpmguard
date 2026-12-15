@@ -78,13 +78,13 @@ func parseFlags(args []string, stdout, stderr io.Writer) (options, error) {
 	fs.DurationVar(&opt.timeout, "timeout", defaultTimeout, "how long to wait for an answer to one request")
 	fs.IntVar(&opt.maxRedirects, "max-redirects", check.DefaultMaxRedirects, fmt.Sprintf("redirects to follow for one request, 0 to %d", maxMaxRedirects))
 	fs.IntVar(&opt.retries, "retries", check.DefaultRetries,
-		fmt.Sprintf("how often to repeat a check after a timeout or server error, 0 to %d", maxRetries))
+		fmt.Sprintf("how often to repeat a package or file check after a timeout or server error, 0 to %d", maxRetries))
 	fs.BoolVar(&opt.requireChecksum, "require-checksum", false,
 		"refuse primary metadata that has no checksum in repomd.xml, or only md5; dnf accepts both")
 	fs.BoolVar(&opt.strict, "strict", true,
-		"also report metadata that contradicts itself. With -strict=false only what would stop dnf counts:\n"+
-			"wrong sizes and package counts in the metadata are ignored, and so are files dnf\n"+
-			"doesn't download by default, such as filelists")
+		"also report metadata that contradicts itself. -strict=false leaves out what dnf ignores:\n"+
+			"wrong sizes and package counts in the metadata, and files dnf doesn't download by\n"+
+			"default, such as filelists")
 	fs.IntVar(&opt.limit, "limit", 0, "check only the first `N` packages; 0 means all")
 	fs.BoolVar(&opt.quiet, "quiet", false, "print only the summary line (text format) and no progress")
 

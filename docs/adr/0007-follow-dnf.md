@@ -24,18 +24,30 @@ where dnf carries on. Differences can be set with flags.
 | --- | --- | --- | --- |
 | Redirects | 6 (librepo `handle.c`) | 6, for metadata and packages | `-max-redirects` (0 to 20) |
 | Wait for an answer | 30 s (libdnf `timeout`) | 30 s | `-timeout` |
-| Retries | 10 (libdnf `retries`) | **1**, to go easy on servers in trouble (ADR 0003) | `-retries` (0 to 10) |
+| Retries | up to 10, for package downloads ([dnf 8b68b9c](https://github.com/rpm-software-management/dnf/blob/8b68b9c0a4b1a50d38bdc7dc681e7ecbb4cb5187/dnf/base.py), `conf.retries`) | **1**, to go easy on servers in trouble (ADR 0003) | `-retries` (0 to 10); package and file checks only, not `repomd.xml` or the primary |
 | Primary without a checksum | accepted (librepo `yum.c`) | accepted, reported as "not verified" | `-require-checksum` refuses it |
 | md5 metadata checksum | accepted (librepo `checksum.c`) | accepted | `-require-checksum` refuses it |
+| Text of the metadata checksum | compared exactly, so upper-case hex or spaces never match | the same: broken metadata (exit 3) | |
+| Package `<checksum>` with an unknown type or invalid value | libsolv refuses the whole primary | the same: broken metadata (exit 3) | |
+| Location of files dnf downloads | must be in `repodata/` or the repository root (librepo `yum.c`) | the same: `repomd.xml` is not valid (exit 2) | |
 | Compression | gz, xz, zst, bz2, lzma, zck, depending on the build | gz, xz, zst, bz2; others are "could not check" | |
 | `xml:base` on the primary | followed | followed for remote repositories | |
 | Package size differs from `Content-Length` | the download fails | wrong size (exit 5) | |
 | `<size>`, `<open-size>`, `packages="N"` in the metadata | ignored | **wrong ones are broken metadata (exit 3)** | `-strict=false` ignores them |
-| Files other than the primary | dnf 4 downloads `group`, `modules`, `prestodelta` and `updateinfo` by default, others when needed | **all are checked** | `-strict=false` checks only those |
+| Files other than the primary | dnf 4 downloads `group_gz` (or else `group`), `modules`, `prestodelta` and `updateinfo` by default, or their `_zck` versions, others when needed | **all are checked** | `-strict=false` checks only those, and a wrong size is "could not check" |
 | Encoding | UTF-8, UTF-16, Latin-1 and more (libxml2 in Fedora's build) | UTF-8; others are "could not check" | |
 
 The strict checks stay on by default because dnf is silent about the worst case: a primary that declares 1,661 packages
 and contains none is just an empty repository to it.
+
+## Known gaps
+
+Cases where dnf fails and rpmguard doesn't say so, or the other way round:
+
+- **A damaged `updateinfo`, `group`, `modules` or `prestodelta` with the right size.** dnf compares its checksum.
+  rpmguard only does that for the primary; for the others it would have to download them.
+- A file named `.gz` that isn't compressed: libsolv reads it, rpmguard calls it broken.
+- One XML element over 16 MiB is "could not check": reading it could use gigabytes of memory.
 
 ## Consequences
 

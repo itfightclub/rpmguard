@@ -350,3 +350,46 @@ func TestRetriesSetting(t *testing.T) {
 		}
 	}
 }
+
+// A few packages that always fail must not use up the breaker's 20 failures
+// with their retries: the host is fine for all the others.
+func TestRetriesDontStopAHealthyHost(t *testing.T) {
+	for name, h := range map[string]http.HandlerFunc{
+		"500": testrepo.Status(http.StatusInternalServerError), "timeout": testrepo.Slow(5*time.Second, 1),
+	} {
+		tr := testrepo.New(t)
+		c, _ := politeChecker(t, tr)
+		c.Retries = 10
+		if name == "timeout" {
+			c.Client.Timeout = 50 * time.Millisecond
+		}
+		for _, p := range []string{"a.rpm", "b.rpm", "c.rpm"} {
+			tr.Handle(p, h)
+			check(t, c, pkg(p, 1))
+		}
+		c.Client.Timeout = 5 * time.Second
+		if r := check(t, c, pkg("gone.rpm", 1)); r.Status != Missing {
+			t.Errorf("%s: Status = %v, Err = %v; want %v", name, r.Status, r.Err, Missing)
+		}
+	}
+}
+
+// One bad package can't hold a worker or the whole host for long.
+func TestRetryWaitsAreCapped(t *testing.T) {
+	for name, tc := range map[string]struct {
+		h    http.HandlerFunc
+		most time.Duration
+	}{
+		"500":               {testrepo.Status(http.StatusInternalServerError), 4 * time.Minute},
+		"503 + Retry-After": {testrepo.StatusHeader(http.StatusServiceUnavailable, "Retry-After", "60"), 2 * time.Minute},
+	} {
+		tr := testrepo.New(t)
+		tr.Handle(bashPath, tc.h)
+		c, clk := politeChecker(t, tr)
+		c.Retries = 10
+		check(t, c, pkg(bashPath, 1))
+		if got := clk.Slept(); got > tc.most {
+			t.Errorf("%s: waited %v, want at most %v", name, got, tc.most)
+		}
+	}
+}

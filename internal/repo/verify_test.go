@@ -22,8 +22,7 @@ func TestVerifyingReaderMatch(t *testing.T) {
 		{Type: "sha512", Value: hex.EncodeToString(s512[:])},
 		{Type: "sha1", Value: hex.EncodeToString(s1[:])},
 		{Type: "sha", Value: hex.EncodeToString(s1[:])}, // old createrepo name for sha1
-		// Upper-case hex and surrounding whitespace, as chardata can carry.
-		{Type: "SHA256", Value: "\n  " + strings.ToUpper(hex.EncodeToString(s256[:])) + "  \n"},
+		{Type: "SHA256", Value: hex.EncodeToString(s256[:])},
 	}
 	for _, c := range cases {
 		r, err := NewVerifyingReader(strings.NewReader(verifyData), c)
@@ -116,3 +115,19 @@ func TestVerifyingReaderReadError(t *testing.T) {
 type errReader struct{ err error }
 
 func (e errReader) Read([]byte) (int, error) { return 0, e.err }
+
+// librepo compares the text of the checksums, so dnf refuses a repository
+// with upper-case hex or whitespace in repomd.xml (ADR 0007).
+func TestVerifyingReaderExactText(t *testing.T) {
+	sum := sha256.Sum256([]byte(verifyData))
+	good := hex.EncodeToString(sum[:])
+	for _, value := range []string{strings.ToUpper(good), " " + good, good + "\n"} {
+		r, err := NewVerifyingReader(strings.NewReader(verifyData), Checksum{Type: "sha256", Value: value})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.ReadAll(r); !errors.Is(err, ErrChecksumMismatch) {
+			t.Errorf("%q: error = %v, want ErrChecksumMismatch", value, err)
+		}
+	}
+}

@@ -54,7 +54,10 @@ Behaviour:
 - Other 5xx and timeouts: one retry after 1 s times a jitter in [0.5, 1.5).
 - Recovery: each definite answer (any status but 429 and 5xx) raises a throttled rate by 1/50 of the configured
   rate, so about 50 successes get it back from half.
-- Circuit breaker: every failed attempt counts (so a retried package counts twice); a definite answer resets the
+- With more `-retries`, the wait doubles each time up to 30 s, and a package gets only one retry after a
+  `Retry-After` pause, so one bad package can't hold the whole host.
+- Circuit breaker: the first two failed attempts of a package count, so many retries of a few bad packages don't stop
+  a healthy host; a definite answer resets the
   count. A stopped host also refuses redirects to it.
 - Redirects: any http(s) host, at most 6 hops, the same as dnf (`-max-redirects`; author's decision, ADR 0007). rpmguard follows them itself, one request per
   hop: each hop waits for its host's token outside the request timeout, gets the full timeout, and is counted as

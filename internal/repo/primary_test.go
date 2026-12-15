@@ -3,7 +3,9 @@ package repo
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -365,4 +367,52 @@ func TestReadPackagesNonUTF8(t *testing.T) {
 	if !strings.Contains(err.Error(), "must be UTF-8") {
 		t.Errorf("err = %q, want a message saying the metadata must be UTF-8", err)
 	}
+}
+
+// libsolv refuses the whole primary for a checksum it can't read, so dnf
+// can't use the repository at all (ADR 0007).
+func TestReadPackagesBadChecksum(t *testing.T) {
+	hex64 := strings.Repeat("a", 64)
+	for elem, ok := range map[string]bool{
+		"": true, // none
+		`<checksum type="sha256" pkgid="YES">` + hex64 + `</checksum>`:       true,
+		`<checksum type="SHA256">` + strings.ToUpper(hex64) + `</checksum>`:  true,
+		`<checksum type="bogus">` + hex64 + `</checksum>`:                    false,
+		`<checksum>` + hex64 + `</checksum>`:                                 false,
+		`<checksum type="sha256">` + strings.Repeat("z", 64) + `</checksum>`: false,
+		`<checksum type="sha256">` + hex64[1:] + `</checksum>`:               false,
+		`<checksum type="sha256">` + hex64 + ` </checksum>`:                  false,
+	} {
+		_, err := collect(t, `<metadata xmlns="http://linux.duke.edu/metadata/common"><package type="rpm">
+<name>a</name><arch>noarch</arch><version ver="1" rel="1"/>`+elem+`<location href="a.rpm"/></package></metadata>`)
+		if (err == nil) != ok {
+			t.Errorf("%q: error = %v, want ok = %v", elem, err, ok)
+		}
+	}
+}
+
+// encoding/xml keeps a whole run of text in memory, so a tiny compressed
+// file could use gigabytes.
+func TestReadPackagesHugeText(t *testing.T) {
+	r := io.MultiReader(strings.NewReader(`<metadata xmlns="http://linux.duke.edu/metadata/common">`),
+		io.LimitReader(spaces{}, 4*maxElement), strings.NewReader(`</metadata>`))
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	err := ReadPackages(r, func(Package) error { return nil })
+	runtime.ReadMemStats(&after)
+	if !errors.Is(err, ErrTooLarge) {
+		t.Errorf("error = %v, want ErrTooLarge", err)
+	}
+	if used := after.TotalAlloc - before.TotalAlloc; used > 8*maxElement {
+		t.Errorf("allocated %d MiB", used>>20)
+	}
+}
+
+type spaces struct{}
+
+func (spaces) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = ' '
+	}
+	return len(p), nil
 }

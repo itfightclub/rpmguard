@@ -101,6 +101,7 @@ func (c *HTTPChecker) Check(ctx context.Context, pkg repo.Package) Result {
 	}
 
 	retries := orDefault(c.Retries, DefaultRetries)
+	throttled := false // the host asked us to wait once already
 	for attempt := 0; ; attempt++ {
 		resp, last, err := c.follow(ctx, target) //nolint:bodyclose // head closes every body before returning
 		res.URL, res.Redirected = source.DisplayURL(last), last.String() != target.String()
@@ -114,7 +115,9 @@ func (c *HTTPChecker) Check(ctx context.Context, pkg repo.Package) Result {
 			if errors.Is(err, ErrHostStopped) || errors.Is(err, errBadRedirect) {
 				return fail(err) // not this host's failure
 			}
-			c.hosts.bucket(last).failure()
+			if attempt < countedAttempts {
+				c.hosts.bucket(last).failure()
+			}
 			if !isTimeout(err) || attempt >= retries {
 				return fail(err)
 			}
@@ -128,13 +131,19 @@ func (c *HTTPChecker) Check(ctx context.Context, pkg repo.Package) Result {
 				b.throttle(c.clock.Now(), pause)
 				return fail(statusError(resp))
 			case code >= 500:
-				b.failure()
+				if attempt < countedAttempts {
+					b.failure()
+				}
 				if attempt >= retries {
 					return fail(statusError(resp))
 				}
 				retry = c.backoff(attempt)
 				if pause, ok := c.retryAfter(resp); ok && code == http.StatusServiceUnavailable {
 					b.throttle(c.clock.Now(), pause)
+					if throttled { // still not ready: don't keep pausing the host for one package
+						return fail(statusError(resp))
+					}
+					throttled = true
 					retry = 0 // the host's pause is the wait
 				}
 			default:
@@ -279,14 +288,15 @@ func (c *HTTPChecker) retryAfter(resp *http.Response) (pause time.Duration, ok b
 	return min(pause, maxPause), ok
 }
 
-// backoff is the wait before the one retry: retryBackoff times a jitter in
-// [0.5, 1.5), so workers that failed together don't retry together.
+// backoff is the wait before the next retry: retryBackoff, doubled for each
+// attempt up to maxBackoff, times a jitter in [0.5, 1.5), so workers that
+// failed together don't retry together.
 func (c *HTTPChecker) backoff(attempt int) time.Duration {
 	j := 0.5 + rand.Float64() //nolint:gosec // jitter, not security
 	if c.jitter != nil {
 		j = c.jitter()
 	}
-	return time.Duration(float64(retryBackoff<<attempt) * j) // doubles each time
+	return time.Duration(float64(min(retryBackoff<<attempt, maxBackoff)) * j)
 }
 
 // isTimeout reports a timeout from the client or the network (not a

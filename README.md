@@ -58,10 +58,10 @@ rpmguard -repo /srv/repos/myrepo -format json
 | `-concurrency` | `3` | Checks to run at the same time, at most 32 |
 | `-allow-high-concurrency` | off | Allow more than 32 (up to 1024). Only for servers you run yourself |
 | `-timeout` | `30s` | How long to wait for an answer to one request |
-| `-retries` | `1` | How often to repeat a check after a timeout or server error, 0 to 10 |
+| `-retries` | `1` | How often to repeat a package or file check after a timeout or server error, 0 to 10. `repomd.xml` and the primary are not retried |
 | `-max-redirects` | `6` | Redirects to follow for one request, 0 to 20 |
 | `-require-checksum` | off | Refuse primary metadata without a checksum in `repomd.xml`, or with only md5 |
-| `-strict` | on | `-strict=false` reports only what would stop dnf, see below |
+| `-strict` | on | `-strict=false` leaves out what dnf ignores, see below |
 
 The defaults are deliberately gentle, because most mirrors are run by volunteers
 ([ADR 0003](docs/adr/0003-bounded-concurrency.md)). At 10 requests per second, AlmaLinux 9 BaseOS takes about
@@ -72,7 +72,8 @@ The defaults are deliberately gentle, because most mirrors are run by volunteers
 rpmguard follows dnf's rules, so a repository that dnf can't use is reported as an error: the same redirect limit and
 timeout, and the same checksum types. By default it also reports metadata that contradicts itself, such as a wrong
 size or package count, and missing files that dnf 4 only downloads when needed, such as `filelists`. Use
-`-strict=false` to leave those out. [ADR 0007](docs/adr/0007-follow-dnf.md) has the full comparison.
+`-strict=false` to leave those out. One gap: damaged metadata files other than the primary are only noticed if their
+size is wrong, because rpmguard doesn't download them. [ADR 0007](docs/adr/0007-follow-dnf.md) has the full comparison.
 
 ### Exit codes
 
@@ -82,7 +83,7 @@ Higher means the run got further:
 | --- | --- |
 | 0 | Everything checked and OK |
 | 1 | Wrong usage, such as a mistyped flag |
-| 2 | `repomd.xml` could not be used: missing, unreachable or not valid. Check `-repo` first |
+| 2 | `repomd.xml` could not be used: missing, unreachable, not valid, or refused by `-require-checksum`. Check `-repo` first |
 | 3 | Broken metadata: a file `repomd.xml` lists is missing, has the wrong size or checksum, or can't be parsed |
 | 4 | Incomplete: something could not be checked, or the run was interrupted |
 | 5 | Broken packages: missing or wrong size |
@@ -139,7 +140,7 @@ field). Packages that are OK are only counted. Errors also go to stderr.
 
 `metadata.files` and `metadata.problems` are about the other files `repomd.xml` lists; each problem there has a `type`
 (such as `filelists`) instead of a `package`. The primary file is described by `metadata.checksum` (`ok`, `mismatch` or
-`not_verified`) and `error`.
+`not_verified`) and `error`. `not_verified` in a run without an error means `repomd.xml` gives no checksum.
 
 `complete` is `false` if the run was interrupted or stopped by an error. With `-limit` it stays `true`, and a
 `limit` field gives the number: compare `summary.checked` with `metadata.packages`. New fields may be added; anything else raises `schema_version`.

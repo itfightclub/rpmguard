@@ -228,3 +228,41 @@ func TestLoadPrimaryIgnoreCount(t *testing.T) {
 		_ = p.Close()
 	}
 }
+
+// The compressed file can be small enough for one read while its content is
+// huge, so the content side must notice Ctrl-C, too.
+func TestLoadCanceledWhileParsing(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`<metadata xmlns="http://linux.duke.edu/metadata/common">`)
+	for range 20000 {
+		b.WriteString(`<package type="rpm"><name>a</name><arch>x</arch><version ver="1" rel="1"/><location href="a.rpm"/></package>`)
+	}
+	b.WriteString(`</metadata>`)
+	d, gz := loadEntry(t, []byte(b.String()))
+	s, err := Spool(bytes.NewReader(gz), d, t.TempDir(), 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	p := &PrimaryFile{spool: s, href: d.Location.Href, limit: d.OpenSize}
+	seen := 0
+	_, err = p.read(ctx, func(Package) error {
+		if seen++; seen == 10 {
+			cancel()
+		}
+		return nil
+	})
+	if !errors.Is(err, context.Canceled) || seen > 1000 {
+		t.Errorf("error = %v after %d packages, want context.Canceled soon after 10", err, seen)
+	}
+}
+
+// Our cap on one element is our limit, also when repomd gives an open-size.
+func TestLoadPrimaryHugeElement(t *testing.T) {
+	d, gz := loadEntry(t, []byte(`<metadata xmlns="http://linux.duke.edu/metadata/common">`+strings.Repeat(" ", 2*maxElement)+`</metadata>`))
+	_, err := load(gz, d, t.TempDir(), 1<<20, 1<<30)
+	if !errors.Is(err, ErrTooLarge) || errors.Is(err, ErrSizeMismatch) || errors.Is(err, ErrMalformed) {
+		t.Errorf("error = %v, want ErrTooLarge only", err)
+	}
+}

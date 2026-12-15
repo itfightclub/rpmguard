@@ -43,7 +43,13 @@ const (
 	recoverSteps = 50               // successes to climb back from half the rate
 	defaultPause = 5 * time.Second  // 429 without a usable Retry-After
 	maxPause     = 60 * time.Second // Retry-After is capped at this
-	retryBackoff = time.Second      // base wait before the one retry, times jitter
+	retryBackoff = time.Second      // wait before the first retry, times jitter
+	maxBackoff   = 30 * time.Second // and at most this before a later one
+
+	// countedAttempts is how many attempts per package count towards
+	// maxFailures. With many retries, a few bad packages would otherwise
+	// stop a healthy host.
+	countedAttempts = 2
 
 	minConfigRate = 0.01 // slowest rate that can be configured: one request per 100 s
 )

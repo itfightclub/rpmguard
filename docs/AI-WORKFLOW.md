@@ -423,7 +423,12 @@ repositories dnf accepts (no checksum, md5, bzip2, a primary stored elsewhere).
 **Built:** dnf's redirect limit, timeout, checksum types and bzip2; `-max-redirects`, `-retries`, `-require-checksum`
 and `-strict`; ADR 0007 with the comparison and links to the exact commits read. Tests first, then mutation checks.
 
-**Review pass:** none by a separate agent for this change.
+**Review pass:** the author asked to test this before M6, so a fresh subagent compared it with dnf's source. 9
+findings. The worst two were in the new flags: `-strict=false` passed a truncated `updateinfo` that dnf refuses (Claude's
+own test asserted the wrong result), and `-retries 10` let three bad packages stop a healthy host, which hid a missing
+package. Also: retries could block a worker for 17 minutes, a 438-byte bzip2 file could use 1 GB of memory, and four
+things dnf refuses were accepted. Fixed with failing tests first; what is left is listed in ADR 0007 as known gaps.
+Claude's comment that packages take "well under 1 MiB" was wrong too: measured, the largest is 1.2 MB.
 
 **Author decided:** follow dnf by default, with flags for the settings. Claude proposed, and the author accepted, two
 exceptions: fewer retries than dnf, and reporting metadata that contradicts itself.
