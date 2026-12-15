@@ -362,3 +362,49 @@ when a redirect led to a mirror.
 
 - Redirects: follow to any http(s) host, including https→http, at most 5 hops.
 - All review findings fixed as proposed.
+
+## 2026-12-15: M5, reports, exit codes, CLI  (Claude Opus 5.5)
+
+**Asked:** text and JSON reports, exit codes, a testable `run()`, golden files, README usage.
+
+**Planned:** Claude showed samples of both formats, with made-up numbers, before writing code, and three behaviours
+to decide: what Ctrl-C prints, JSON when a run can't start, and when progress is shown. The author approved all of it.
+
+**Built:** `7110791..` (see `git log`): `repo.LoadPrimary` (parse everything once before the first request); causes,
+URLs and hosts in `check`; `report`; the CLI; then the review fixes, new exit codes and metadata file checks.
+
+**Tests first, honestly:** the first tests for `LoadPrimary`, `report` and the CLI failed against stubs before the
+code existed. In the first round of review fixes, tests and code were written in one go; there, removing the fix and
+seeing a test fail is the evidence instead. The second round was tests-first again.
+
+**AI got wrong, and how it was caught:**
+
+- **The worst one:** a primary that declares 1,661 packages but contains none was reported as healthy, exit 0.
+  Caught by the review.
+- **Secrets in output:** Claude used Go's `URL.Redacted()`, which hides only passwords. A redirect to a signed URL
+  would have put its signature in a CI log. Caught by the review; the second review then found more mistyped forms.
+- **"At most 10 requests per second to any host" wasn't true:** limits were per port, so a mirror redirecting http to
+  https got twice the rate. Caught by the review.
+- **Ctrl-C was ignored while metadata was parsed, and could hide a problem already found.** Caught by the review.
+- **Interrupted checks could be reported as failures:** Go's signal context has its own cancel cause. Caught by
+  Claude on rereading, after its tests had passed.
+- **Weak tests:** one passed with the size cap removed (found by mutation), one could not fail for the reason in its
+  name (found by Claude), and seven protections had no test at all (found by the second review).
+- **The test run opened so many local servers** that VS Code warned the author about 20+ forwarded ports. Harmless.
+
+**Verified beyond unit tests:** the built binary against AlmaLinux 9 (gz), EPEL 9 (xz) and EPEL 10 (zst) with
+`-limit 25`: exit 0, 7 of 7 other metadata files OK in each. Ctrl-C on a pseudo-terminal: partial report, no temp
+files left.
+
+**Review pass:** two fresh general-purpose subagents, the second only on the changes since the first. The first found
+7 defects, the second 4 rare ones; neither found a failed check reported as missing. All were fixed. Kept as documented
+limits: stdout closed with `>&-`, a resend by Go's HTTP client that the rate limiter doesn't see, and a cut-off
+download without `Content-Length`.
+
+**Author decided:**
+
+- **Exit codes in process order.** The author asked whether the codes followed the run's stages. They didn't. They
+  also gave `repomd.xml` its own code, and put broken metadata (3) before incomplete (4). Claude pointed out that
+  "highest code wins" would then hide a known problem, so definite problems win over 4.
+- **Check every file `repomd.xml` lists,** not only the primary. Claude had only asked about a missing primary.
+- Count the rate limit per host name.
