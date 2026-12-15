@@ -24,15 +24,8 @@ func (r *Report) Text(w io.Writer, quiet bool) error {
 	b := bufio.NewWriter(w) // keeps the first write error until Flush
 	if !quiet {
 		r.header(b)
-		r.files(b, "MISSING", check.Missing)
-		r.files(b, "WRONG SIZE", check.SizeMismatch)
-		r.groups(b, "COULD NOT CHECK", check.Error, func(p check.Result) string { return check.Cause(p.Err) })
-		r.groups(b, "SIZE UNKNOWN", check.SizeUnknown, func(p check.Result) string {
-			if p.Package.Size < 0 {
-				return "the metadata gives no size"
-			}
-			return "the server sent no size"
-		})
+		r.files.print(b, "METADATA ", "file", "files")
+		r.packages.print(b, "", "package", "packages")
 		fmt.Fprintln(b)
 	}
 	fmt.Fprintln(b, r.summary())
@@ -59,9 +52,23 @@ func (r *Report) header(b *bufio.Writer) {
 	}
 }
 
-// files lists every package with status s.
-func (r *Report) files(b *bufio.Writer, title string, s check.Status) {
-	ps := r.sorted(s)
+// print lists the problems by kind. prefix goes before each title.
+func (t *tally) print(b *bufio.Writer, prefix, one, many string) {
+	t.list(b, prefix+"MISSING", check.Missing)
+	t.list(b, prefix+"WRONG SIZE", check.SizeMismatch)
+	noun := func(n int) string { return plural(n, one, many) }
+	t.groups(b, prefix+"COULD NOT CHECK", check.Error, noun, func(p check.Result) string { return check.Cause(p.Err) })
+	t.groups(b, prefix+"SIZE UNKNOWN", check.SizeUnknown, noun, func(p check.Result) string {
+		if p.Package.Size < 0 {
+			return "the metadata gives no size"
+		}
+		return "the server sent no size"
+	})
+}
+
+// list shows every result with status s.
+func (t *tally) list(b *bufio.Writer, title string, s check.Status) {
+	ps := t.sorted(s)
 	if len(ps) == 0 {
 		return
 	}
@@ -81,10 +88,10 @@ func (r *Report) files(b *bufio.Writer, title string, s check.Status) {
 	}
 }
 
-// groups lists the packages with status s by cause, the most common first,
+// groups lists the results with status s by cause, the most common first,
 // with only a few examples of each.
-func (r *Report) groups(b *bufio.Writer, title string, s check.Status, cause func(check.Result) string) {
-	ps := r.sorted(s)
+func (t *tally) groups(b *bufio.Writer, title string, s check.Status, noun func(int) string, cause func(check.Result) string) {
+	ps := t.sorted(s)
 	if len(ps) == 0 {
 		return
 	}
@@ -103,7 +110,7 @@ func (r *Report) groups(b *bufio.Writer, title string, s check.Status, cause fun
 	fmt.Fprintf(b, "\n%s (%d)\n", title, len(ps))
 	for _, c := range causes {
 		group := byCause[c]
-		fmt.Fprintf(b, "  %s (%s)\n", Clean(c), packages(len(group)))
+		fmt.Fprintf(b, "  %s (%s)\n", Clean(c), noun(len(group)))
 		for _, p := range group[:min(listed, len(group))] {
 			fmt.Fprintf(b, "    %s\n", Clean(p.Package.Path))
 		}
@@ -118,13 +125,13 @@ func (r *Report) summary() string {
 	var what string
 	switch {
 	case (r.Interrupted || r.Err != nil) && total >= 0:
-		what = fmt.Sprintf("checked %d of %s", r.checked, packages(total))
+		what = fmt.Sprintf("checked %d of %s", r.packages.checked, packages(total))
 	case r.Interrupted || r.Err != nil:
 		what = "no packages checked"
 	case r.limited():
-		what = fmt.Sprintf("Checked the first %s only (-limit)", packages(r.checked))
+		what = fmt.Sprintf("Checked the first %s only (-limit)", packages(r.packages.checked))
 	default:
-		what = "Checked " + packages(r.checked)
+		what = "Checked " + packages(r.packages.checked)
 	}
 	switch {
 	case r.Interrupted:
@@ -133,6 +140,15 @@ func (r *Report) summary() string {
 		what = "INCOMPLETE: " + what
 	}
 
+	what += r.packages.countText()
+	if f := &r.files; f.broken()+f.counts[check.Error] > 0 {
+		what += "; metadata files" + f.countText()
+	}
+	return what
+}
+
+// countText is ": 3 ok, 1 missing", leaving out zeros, or "".
+func (t *tally) countText() string {
 	var counts []string
 	for _, c := range []struct {
 		s    check.Status
@@ -141,21 +157,23 @@ func (r *Report) summary() string {
 		{check.OK, "ok"}, {check.Missing, "missing"}, {check.SizeMismatch, "wrong size"},
 		{check.Error, "could not be checked"}, {check.SizeUnknown, "size unknown"},
 	} {
-		if n := r.counts[c.s]; n > 0 {
+		if n := t.counts[c.s]; n > 0 {
 			counts = append(counts, fmt.Sprintf("%d %s", n, c.text))
 		}
 	}
 	if len(counts) == 0 {
-		return what
+		return ""
 	}
-	return what + ": " + strings.Join(counts, ", ")
+	return ": " + strings.Join(counts, ", ")
 }
 
-func packages(n int) string {
+func packages(n int) string { return plural(n, "package", "packages") }
+
+func plural(n int, one, many string) string {
 	if n == 1 {
-		return "1 package"
+		return "1 " + one
 	}
-	return fmt.Sprintf("%d packages", n)
+	return fmt.Sprintf("%d %s", n, many)
 }
 
 // Clean escapes everything that isn't printable (control characters, escape

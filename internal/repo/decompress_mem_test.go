@@ -3,6 +3,7 @@ package repo
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"hash/crc32"
 	"io"
 	"strings"
@@ -53,8 +54,8 @@ func TestDecompressDecoderMemoryCap(t *testing.T) {
 			_, err = io.ReadAll(rc)
 			_ = rc.Close()
 		}
-		if err == nil {
-			t.Errorf("%s: no error, want the oversized window refused", name)
+		if !errors.Is(err, ErrUnsupported) {
+			t.Errorf("%s: error = %v, want ErrUnsupported: the oversized window is refused", name, err)
 		}
 	}
 }

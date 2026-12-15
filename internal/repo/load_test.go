@@ -2,6 +2,7 @@ package repo
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -24,6 +25,15 @@ func loadEntry(t *testing.T, data []byte) (Data, []byte) {
 	}, gz
 }
 
+// load is Spool followed by LoadPrimary, as the CLI does it.
+func load(gz []byte, d Data, dir string, maxBytes, maxOpenBytes int64) (*PrimaryFile, error) {
+	s, err := Spool(bytes.NewReader(gz), d, dir, maxBytes)
+	if err != nil {
+		return nil, err
+	}
+	return LoadPrimary(context.Background(), s, d, maxOpenBytes)
+}
+
 func fixture(t *testing.T) []byte {
 	t.Helper()
 	b, err := os.ReadFile("testdata/primary.xml")
@@ -36,7 +46,7 @@ func fixture(t *testing.T) []byte {
 func TestLoadPrimary(t *testing.T) {
 	dir := t.TempDir()
 	d, gz := loadEntry(t, fixture(t))
-	p, err := LoadPrimary(bytes.NewReader(gz), d, dir, 1<<20, 1<<20)
+	p, err := load(gz, d, dir, 1<<20, 1<<20)
 	if err != nil {
 		t.Fatalf("LoadPrimary: %v", err)
 	}
@@ -65,7 +75,7 @@ func TestLoadPrimaryOpenSize(t *testing.T) {
 		dir := t.TempDir()
 		d, gz := loadEntry(t, fixture(t))
 		d.OpenSize += delta
-		_, err := LoadPrimary(bytes.NewReader(gz), d, dir, 1<<20, 1<<20)
+		_, err := load(gz, d, dir, 1<<20, 1<<20)
 		if !errors.Is(err, ErrSizeMismatch) || errors.Is(err, ErrTooLarge) {
 			t.Errorf("open-size off by %d: error = %v, want ErrSizeMismatch only", delta, err)
 		}
@@ -74,7 +84,7 @@ func TestLoadPrimaryOpenSize(t *testing.T) {
 	// Older repomd files can omit it: nothing to compare.
 	d, gz := loadEntry(t, fixture(t))
 	d.OpenSize = 0
-	p, err := LoadPrimary(bytes.NewReader(gz), d, t.TempDir(), 1<<20, 1<<20)
+	p, err := load(gz, d, t.TempDir(), 1<<20, 1<<20)
 	if err != nil {
 		t.Fatalf("no open-size: %v", err)
 	}
@@ -88,13 +98,13 @@ func TestLoadPrimaryLimits(t *testing.T) {
 	// Over our own cap is "refused", not "the metadata is wrong".
 	for _, openSize := range []int64{d.OpenSize, 0} {
 		d.OpenSize = openSize
-		_, err := LoadPrimary(bytes.NewReader(gz), d, t.TempDir(), 1<<20, tooSmall)
+		_, err := load(gz, d, t.TempDir(), 1<<20, tooSmall)
 		if !errors.Is(err, ErrTooLarge) || errors.Is(err, ErrSizeMismatch) {
 			t.Errorf("open-size %d: error = %v, want ErrTooLarge only", openSize, err)
 		}
 	}
 	d.OpenSize = -1
-	if _, err := LoadPrimary(bytes.NewReader(gz), d, t.TempDir(), 1<<20, 1<<20); err == nil || !strings.Contains(err.Error(), "negative") {
+	if _, err := load(gz, d, t.TempDir(), 1<<20, 1<<20); err == nil || !strings.Contains(err.Error(), "negative") {
 		t.Errorf("negative open-size: error = %v, want one saying so", err)
 	}
 }
@@ -105,9 +115,9 @@ func TestLoadPrimaryValidatesFirst(t *testing.T) {
 	bad := strings.Replace(string(fixture(t)), "</metadata>", `<package type="rpm"><name>broken</name></package></metadata>`, 1)
 	dir := t.TempDir()
 	d, gz := loadEntry(t, []byte(bad))
-	_, err := LoadPrimary(bytes.NewReader(gz), d, dir, 1<<20, 1<<20)
-	if err == nil || !strings.Contains(err.Error(), "broken") {
-		t.Errorf("error = %v, want one naming the broken package", err)
+	_, err := load(gz, d, dir, 1<<20, 1<<20)
+	if !errors.Is(err, ErrMalformed) || !strings.Contains(err.Error(), "broken") {
+		t.Errorf("error = %v, want ErrMalformed naming the broken package", err)
 	}
 	assertEmpty(t, dir, "after a malformed package")
 }
@@ -115,7 +125,60 @@ func TestLoadPrimaryValidatesFirst(t *testing.T) {
 func TestLoadPrimaryChecksum(t *testing.T) {
 	d, gz := loadEntry(t, fixture(t))
 	gz[len(gz)-1] ^= 1
-	if _, err := LoadPrimary(bytes.NewReader(gz), d, t.TempDir(), 1<<20, 1<<20); !errors.Is(err, ErrChecksumMismatch) {
+	if _, err := load(gz, d, t.TempDir(), 1<<20, 1<<20); !errors.Is(err, ErrChecksumMismatch) {
 		t.Errorf("error = %v, want ErrChecksumMismatch", err)
 	}
+}
+
+// Verified bytes that can't be read as a package list are broken metadata.
+// Something this program refuses or doesn't support is not.
+func TestLoadPrimaryMalformed(t *testing.T) {
+	const ns = `xmlns="http://linux.duke.edu/metadata/common"`
+	for name, tc := range map[string]struct {
+		data string
+		want error
+	}{
+		"truncated":          {`<metadata ` + ns + `>`, ErrMalformed},
+		"HTML":               {`<html></html>`, ErrMalformed},
+		"says 1661, has 0":   {`<metadata ` + ns + ` packages="1661"></metadata>`, ErrMalformed},
+		"count not a number": {`<metadata ` + ns + ` packages="many"></metadata>`, ErrMalformed},
+		"encoding":           {`<?xml version="1.0" encoding="latin1"?><metadata ` + ns + `></metadata>`, ErrUnsupported},
+	} {
+		d, gz := loadEntry(t, []byte(tc.data))
+		_, err := load(gz, d, t.TempDir(), 1<<20, 1<<20)
+		if !errors.Is(err, tc.want) || (errors.Is(tc.want, ErrUnsupported) && errors.Is(err, ErrMalformed)) {
+			t.Errorf("%s: error = %v, want %v", name, err, tc.want)
+		}
+	}
+	d, gz := loadEntry(t, fixture(t))
+	d.Location.Href = "repodata/primary.xml.bz2"
+	if _, err := load(gz, d, t.TempDir(), 1<<20, 1<<20); !errors.Is(err, ErrUnsupported) || errors.Is(err, ErrMalformed) {
+		t.Errorf("bz2: error = %v, want ErrUnsupported only", err)
+	}
+	// No count at all is fine.
+	d, gz = loadEntry(t, []byte(`<metadata `+ns+`></metadata>`))
+	p, err := load(gz, d, t.TempDir(), 1<<20, 1<<20)
+	if err != nil {
+		t.Fatalf("no packages attribute: %v", err)
+	}
+	_ = p.Close()
+}
+
+// Ctrl-C must work while a huge primary is being copied or parsed.
+func TestLoadCanceled(t *testing.T) {
+	dir := t.TempDir()
+	d, gz := loadEntry(t, fixture(t))
+	ctx, cancel := context.WithCancel(context.Background())
+	s, err := Spool(WithContext(ctx, bytes.NewReader(gz)), d, dir, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	if _, err := LoadPrimary(ctx, s, d, 1<<20); !errors.Is(err, context.Canceled) || errors.Is(err, ErrMalformed) {
+		t.Errorf("parse: error = %v, want context.Canceled only", err)
+	}
+	if _, err := Spool(WithContext(ctx, bytes.NewReader(gz)), d, dir, 1<<20); !errors.Is(err, context.Canceled) {
+		t.Errorf("copy: error = %v, want context.Canceled", err)
+	}
+	assertEmpty(t, dir, "after a cancelled load")
 }

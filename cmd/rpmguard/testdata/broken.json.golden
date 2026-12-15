@@ -6,7 +6,16 @@
     "revision": "1765360000",
     "checksum": "ok",
     "checksum_type": "sha256",
-    "packages": 4
+    "packages": 4,
+    "files": {
+      "checked": 1,
+      "ok": 1,
+      "size_unknown": 0,
+      "size_mismatch": 0,
+      "missing": 0,
+      "error": 0
+    },
+    "problems": []
   },
   "hosts": [
     "mirror.example.com"
@@ -51,5 +60,5 @@
       "expected_size": 400
     }
   ],
-  "exit_code": 1
+  "exit_code": 5
 }

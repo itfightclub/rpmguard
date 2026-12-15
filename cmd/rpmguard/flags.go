@@ -18,6 +18,7 @@ import (
 const (
 	defaultConcurrency = 3 // the same as dnf's max_parallel_downloads
 	maxConcurrency     = 32
+	hardMaxConcurrency = 1024 // even with -allow-high-concurrency
 	defaultTimeout     = 15 * time.Second
 	minRate            = 0.01 // check.HTTPChecker refuses lower ones
 )
@@ -47,7 +48,14 @@ func parseFlags(args []string, stdout, stderr io.Writer) (options, error) {
 			"Checks that every package an RPM repository lists exists with the expected size,\n"+
 			"without downloading packages.\n\n")
 		fs.PrintDefaults()
-		fmt.Fprint(&out, "\nExit codes: 0 all OK, 1 problems found, 2 could not run, 3 some packages could not be checked\n")
+		fmt.Fprint(&out, "\nExit codes:\n"+
+			"  0  everything is OK\n"+
+			"  1  wrong usage\n"+
+			"  2  repomd.xml could not be used: missing, unreachable or not valid\n"+
+			"  3  broken metadata: a file repomd.xml lists is missing or damaged\n"+
+			"  4  incomplete: something could not be checked, or interrupted\n"+
+			"  5  broken packages: missing or wrong size\n"+
+			"Definite problems (3, 5) win over 4.\n")
 	}
 	fs.StringVar(&opt.repo, "repo", "", "repository `URL or directory` (the one that contains repodata/)")
 	fs.StringVar(&opt.format, "format", "text", "output `format`: text or json")
@@ -92,6 +100,8 @@ func (o options) validate(rest []string, allowHigh bool) error {
 	case o.concurrency > maxConcurrency && !allowHigh:
 		return fmt.Errorf("-concurrency %d is over %d, which can overload a server; add -allow-high-concurrency if it is yours",
 			o.concurrency, maxConcurrency)
+	case o.concurrency > hardMaxConcurrency:
+		return fmt.Errorf("-concurrency %d: want at most %d", o.concurrency, hardMaxConcurrency)
 	case o.timeout <= 0:
 		return fmt.Errorf("-timeout %v: want more than 0", o.timeout)
 	case o.limit < 0:

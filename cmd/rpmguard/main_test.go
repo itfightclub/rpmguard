@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -36,9 +38,10 @@ func rpmguard(ctx context.Context, args ...string) (code int, stdout, stderr str
 // fast turns the rate limit off, so tests don't wait for it.
 func fast(args ...string) []string { return append([]string{"-rate", "unlimited"}, args...) }
 
+// heads counts the package requests.
 func heads(tr *testrepo.Repo) (n int) {
 	for _, r := range tr.Requests() {
-		if r.Method == http.MethodHead {
+		if r.Method == http.MethodHead && strings.Contains(r.Path, "/Packages/") {
 			n++
 		}
 	}
@@ -59,7 +62,7 @@ func TestGoldenHTTP(t *testing.T) {
 		name string
 		tr   *testrepo.Repo
 		code int
-	}{{"healthy", healthy, 0}, {"broken", broken, 1}} {
+	}{{"healthy", healthy, 0}, {"broken", broken, 5}} {
 		for _, format := range []string{"text", "json"} {
 			code, out, errOut := rpmguard(t.Context(), fast("-repo", tc.tr.URL.String(), "-format", format)...)
 			if code != tc.code || errOut != "" {
@@ -81,7 +84,7 @@ func TestLocal(t *testing.T) {
 	if err := os.Remove(filepath.Join(dir, filepath.FromSlash(pkg("bash", 0).Path))); err != nil {
 		t.Fatal(err)
 	}
-	if code, out, _ := rpmguard(t.Context(), "-repo", dir, "-quiet"); code != 1 || out != "Checked 2 packages: 1 ok, 1 missing\n" {
+	if code, out, _ := rpmguard(t.Context(), "-repo", dir, "-quiet"); code != 5 || out != "Checked 2 packages: 1 ok, 1 missing\n" {
 		t.Errorf("one removed: exit %d, stdout %q", code, out)
 	}
 }
@@ -99,6 +102,7 @@ func TestUsageErrors(t *testing.T) {
 		{"-repo", u, "-nope"},
 		{"-repo", u, "-concurrency", "0"},
 		{"-repo", u, "-concurrency", "33"},
+		{"-repo", u, "-concurrency", "9000000000000000000", "-allow-high-concurrency"},
 		{"-repo", u, "-rate", "0"},
 		{"-repo", u, "-rate", "-1"},
 		{"-repo", u, "-rate", "inf"},
@@ -114,8 +118,8 @@ func TestUsageErrors(t *testing.T) {
 				continue
 			}
 			code, out, errOut := rpmguard(t.Context(), append(extra, args...)...)
-			if code != 2 || out != "" || errOut == "" {
-				t.Errorf("%q: exit %d, stdout %q, stderr %q; want 2 and only stderr", args, code, out, errOut)
+			if code != 1 || out != "" || errOut == "" {
+				t.Errorf("%q: exit %d, stdout %q, stderr %q; want 1 and only stderr", args, code, out, errOut)
 			}
 		}
 	}
@@ -142,22 +146,42 @@ func TestHelp(t *testing.T) {
 // Every way the metadata can be unusable: the exit code, a message on
 // stderr, a JSON document with the error, and not one package request.
 func TestMetadataProblems(t *testing.T) {
+	files := testrepo.Metadata(t, pkg("bash", 1))
+	repomd := string(files[testrepo.RepomdPath])
+	with := func(old, new string) http.HandlerFunc {
+		if !strings.Contains(repomd, old) {
+			t.Fatalf("repomd.xml has no %q", old)
+		}
+		return testrepo.Content([]byte(strings.Replace(repomd, old, new, 1)))
+	}
+	primary := func(xml string) map[string]http.HandlerFunc {
+		return describe(t, []byte(xml))
+	}
 	for name, tc := range map[string]struct {
-		path     string
-		h        http.HandlerFunc
+		faults   map[string]http.HandlerFunc
 		code     int
-		checksum string
+		checksum string // "" if repomd.xml is unusable: no "metadata" at all
 	}{
-		"repomd 503":     {testrepo.RepomdPath, testrepo.Status(http.StatusServiceUnavailable), 2, ""},
-		"repomd 404":     {testrepo.RepomdPath, testrepo.Status(http.StatusNotFound), 2, ""},
-		"repomd is HTML": {testrepo.RepomdPath, testrepo.Content([]byte("<html><body>hi</body></html>")), 2, ""},
-		"no primary":     {testrepo.RepomdPath, testrepo.Content([]byte("<repomd><revision>1</revision></repomd>")), 2, "not_verified"},
-		"primary 404":    {testrepo.PrimaryPath, testrepo.Status(http.StatusNotFound), 2, "not_verified"},
-		"primary short":  {testrepo.PrimaryPath, testrepo.Content([]byte("x")), 1, "not_verified"},
+		"repomd 503":       {one(testrepo.RepomdPath, testrepo.Status(http.StatusServiceUnavailable)), 2, ""},
+		"repomd 404":       {one(testrepo.RepomdPath, testrepo.Status(http.StatusNotFound)), 2, ""},
+		"repomd is HTML":   {one(testrepo.RepomdPath, testrepo.Content([]byte("<html><body>hi</body></html>"))), 2, ""},
+		"no primary":       {one(testrepo.RepomdPath, with(`type="primary"`, `type="x"`)), 2, ""},
+		"bad checksum":     {one(testrepo.RepomdPath, with(`"sha256"`, `"md5"`)), 2, ""},
+		"negative size":    {one(testrepo.RepomdPath, with(`<size>`, `<size>-`)), 2, ""},
+		"primary 404":      {one(testrepo.PrimaryPath, testrepo.Status(http.StatusNotFound)), 3, "not_verified"},
+		"primary short":    {one(testrepo.PrimaryPath, testrepo.Content([]byte("x"))), 3, "not_verified"},
+		"wrong open-size":  {one(testrepo.RepomdPath, with(`<open-size>`, `<open-size>1`)), 3, "ok"},
+		"primary is HTML":  {primary("<html></html>"), 3, "ok"},
+		"count is wrong":   {primary(`<metadata xmlns="http://linux.duke.edu/metadata/common" packages="1661"></metadata>`), 3, "ok"},
+		"primary 503":      {one(testrepo.PrimaryPath, testrepo.Status(http.StatusServiceUnavailable)), 4, "not_verified"},
+		"primary 403":      {one(testrepo.PrimaryPath, testrepo.Status(http.StatusForbidden)), 4, "not_verified"},
+		"primary xml:base": {one(testrepo.RepomdPath, with(`<location `, `<location xml:base="http://example.com/" `)), 4, "not_verified"},
 	} {
 		tr := testrepo.New(t)
 		tr.Publish(t, pkg("bash", 1))
-		tr.Handle(tc.path, tc.h)
+		for path, h := range tc.faults {
+			tr.Handle(path, h)
+		}
 		code, out, errOut := rpmguard(t.Context(), fast("-repo", tr.URL.String(), "-format", "json")...)
 		var doc struct {
 			Error    string
@@ -171,11 +195,88 @@ func TestMetadataProblems(t *testing.T) {
 		if code != tc.code || doc.ExitCode != tc.code || doc.Error == "" || doc.Complete || !strings.Contains(errOut, "rpmguard: ") {
 			t.Errorf("%s: exit %d, doc %+v, stderr %q; want exit %d", name, code, doc, errOut, tc.code)
 		}
-		if doc.Metadata != nil && doc.Metadata.Checksum != tc.checksum {
-			t.Errorf("%s: checksum = %q, want %q", name, doc.Metadata.Checksum, tc.checksum)
+		checksum := ""
+		if doc.Metadata != nil {
+			checksum = doc.Metadata.Checksum
+		}
+		if checksum != tc.checksum {
+			t.Errorf("%s: checksum = %q, want %q", name, checksum, tc.checksum)
 		}
 		if n := heads(tr); n != 0 {
 			t.Errorf("%s: %d package requests, want none", name, n)
+		}
+	}
+}
+
+func one(path string, h http.HandlerFunc) map[string]http.HandlerFunc {
+	return map[string]http.HandlerFunc{path: h}
+}
+
+// describe serves xml as the primary, with a repomd.xml that matches it.
+func describe(t *testing.T, xml []byte) map[string]http.HandlerFunc {
+	t.Helper()
+	repomd := fmt.Sprintf(`<repomd><data type="primary"><checksum type="sha256">%x</checksum><location href="repodata/p.xml"/><size>%d</size></data></repomd>`,
+		sha256.Sum256(xml), len(xml))
+	return map[string]http.HandlerFunc{
+		testrepo.RepomdPath: testrepo.Content([]byte(repomd)),
+		"repodata/p.xml":    testrepo.Content(xml),
+	}
+}
+
+// Every file repomd.xml lists is checked, and the packages still are, too.
+func TestOtherMetadataFiles(t *testing.T) {
+	for name, tc := range map[string]struct {
+		h    http.HandlerFunc
+		code int
+		want string
+	}{
+		"missing":    {testrepo.Status(http.StatusNotFound), 3, "METADATA MISSING (1)\n  " + testrepo.OtherPath},
+		"wrong size": {testrepo.File(4), 3, "METADATA WRONG SIZE (1)\n  " + testrepo.OtherPath + ": expected 9 bytes, found 4"},
+		"error":      {testrepo.Status(http.StatusForbidden), 4, "METADATA COULD NOT CHECK (1)\n  403 Forbidden (1 file)"},
+	} {
+		tr := testrepo.New(t)
+		tr.Publish(t, pkg("a", 1), pkg("b", 1))
+		tr.Handle(testrepo.OtherPath, tc.h)
+		code, out, _ := rpmguard(t.Context(), fast("-repo", tr.URL.String(), "-limit", "1")...)
+		if code != tc.code || !strings.Contains(out, tc.want) || heads(tr) != 1 {
+			t.Errorf("%s: exit %d, %d package requests, stdout %q; want %d, 1, %q", name, code, heads(tr), out, tc.code, tc.want)
+		}
+	}
+
+	// Also when the primary is gone, so one run shows everything.
+	dir := testrepo.WriteDir(t, pkg("a", 1))
+	for _, p := range []string{testrepo.PrimaryPath, testrepo.OtherPath} {
+		if err := os.Remove(filepath.Join(dir, filepath.FromSlash(p))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, out, errOut := rpmguard(t.Context(), "-repo", dir)
+	if code != 3 || !strings.Contains(out, "METADATA MISSING (1)") || !strings.Contains(errOut, "primary.xml.gz: not found") {
+		t.Errorf("both gone: exit %d, stdout %q, stderr %q; want 3 and both named", code, out, errOut)
+	}
+}
+
+func TestSettle(t *testing.T) {
+	broken := fmt.Errorf("x: %w", repo.ErrSizeMismatch)
+	other := errors.New("connection reset")
+	for _, tc := range []struct {
+		err             error
+		signal          bool
+		wantErr         error
+		wantInterrupted bool
+	}{
+		{nil, false, nil, false},
+		{nil, true, nil, false}, // it came after the end
+		{other, false, other, false},
+		{other, true, nil, true},
+		{broken, false, broken, false},
+		{broken, true, broken, true}, // a definite problem outlives Ctrl-C
+	} {
+		var rep report.Report
+		settle(&rep, tc.err, tc.signal)
+		if !errors.Is(rep.Err, tc.wantErr) || rep.Interrupted != tc.wantInterrupted {
+			t.Errorf("settle(%v, %v): Err = %v, Interrupted = %v; want %v, %v",
+				tc.err, tc.signal, rep.Err, rep.Interrupted, tc.wantErr, tc.wantInterrupted)
 		}
 	}
 }
@@ -187,8 +288,8 @@ func TestChecksumMismatch(t *testing.T) {
 	bad[len(bad)/2] ^= 1 // same size, one bit off
 	tr.Handle(testrepo.PrimaryPath, testrepo.Content(bad))
 	code, out, errOut := rpmguard(t.Context(), fast("-repo", tr.URL.String())...)
-	if code != 1 || !strings.Contains(out, "checksum MISMATCH") || !strings.Contains(errOut, "checksum mismatch") || heads(tr) != 0 {
-		t.Errorf("exit %d, stdout %q, stderr %q, %d package requests; want 1, the mismatch and none", code, out, errOut, heads(tr))
+	if code != 3 || !strings.Contains(out, "checksum MISMATCH") || !strings.Contains(errOut, "checksum mismatch") || heads(tr) != 0 {
+		t.Errorf("exit %d, stdout %q, stderr %q, %d package requests; want 3, the mismatch and none", code, out, errOut, heads(tr))
 	}
 }
 
@@ -202,10 +303,13 @@ func TestCouldNotStartText(t *testing.T) {
 
 func TestRepoSecretsNotPrinted(t *testing.T) {
 	for _, format := range []string{"text", "json"} {
-		code, out, errOut := rpmguard(t.Context(), "-repo", "https://u:hunter2@example.com/?t=hunter2", "-format", format)
+		code, out, errOut := rpmguard(t.Context(), "-repo", "http://u:hunter2@127.0.0.1:1/?t=hunter2", "-format", format)
 		if code != 2 || strings.Contains(out+errOut, "hunter2") {
 			t.Errorf("%s: exit %d, stdout %q, stderr %q; want 2 without the password", format, code, out, errOut)
 		}
+	}
+	if _, out, errOut := rpmguard(t.Context(), "http://u:hunter2@127.0.0.1:1/"); strings.Contains(out+errOut, "hunter2") {
+		t.Errorf("forgotten -repo: stdout %q, stderr %q; want no password", out, errOut)
 	}
 }
 
@@ -280,8 +384,8 @@ func TestInterrupted(t *testing.T) {
 		code  int
 		want  string
 	}{
-		"healthy so far":    {testrepo.File(1), 3, "INTERRUPTED: checked 1 of 3 packages: 1 ok"},
-		"already a problem": {testrepo.Status(http.StatusNotFound), 1, "INTERRUPTED: checked 1 of 3 packages: 1 missing"},
+		"healthy so far":    {testrepo.File(1), 4, "INTERRUPTED: checked 1 of 3 packages: 1 ok"},
+		"already a problem": {testrepo.Status(http.StatusNotFound), 5, "INTERRUPTED: checked 1 of 3 packages: 1 missing"},
 	} {
 		tr := testrepo.New(t)
 		tr.Publish(t, pkg("a", 1), pkg("b", 1), pkg("c", 1))
@@ -302,8 +406,8 @@ func TestInterrupted(t *testing.T) {
 	tr := testrepo.New(t)
 	tr.Publish(t, pkg("a", 1))
 	code, out, _ := rpmguard(ctx, "-repo", tr.URL.String(), "-format", "json")
-	if code != 3 || !strings.Contains(out, `"complete": false`) {
-		t.Errorf("before the metadata: exit %d, stdout %q; want 3, incomplete", code, out)
+	if code != 4 || !strings.Contains(out, `"complete": false`) {
+		t.Errorf("before the metadata: exit %d, stdout %q; want 4, incomplete", code, out)
 	}
 }
 
@@ -320,8 +424,8 @@ func TestTimeout(t *testing.T) {
 	})
 	tr.Handle(pkg("slow", 1).Path, testrepo.Slow(10*time.Second, 1))
 	code, out, errOut := rpmguard(t.Context(), fast("-repo", tr.URL.String(), "-timeout", "300ms")...)
-	if code != 3 || !strings.Contains(out, "timed out (1 package)") || !strings.Contains(out, "1 ok, 1 could not be checked") {
-		t.Errorf("exit %d, stdout %q, stderr %q; want 3 with one timeout", code, out, errOut)
+	if code != 4 || !strings.Contains(out, "timed out (1 package)") || !strings.Contains(out, "1 ok, 1 could not be checked") {
+		t.Errorf("exit %d, stdout %q, stderr %q; want 4 with one timeout", code, out, errOut)
 	}
 }
 
@@ -329,33 +433,53 @@ type failWriter struct{}
 
 func (failWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }
 
-// A report nobody got is not a success.
+// A report nobody got is not a success, but doesn't hide a broken repository.
 func TestStdoutFails(t *testing.T) {
 	dir := testrepo.WriteDir(t, pkg("a", 1))
-	for _, format := range []string{"text", "json"} {
-		var errOut bytes.Buffer
-		if code := run(t.Context(), []string{"-repo", dir, "-format", format}, failWriter{}, &errOut); code != 2 || !strings.Contains(errOut.String(), "disk full") {
-			t.Errorf("%s: exit %d, stderr %q; want 2, disk full", format, code, errOut.String())
+	for _, want := range []int{4, 5} {
+		for _, format := range []string{"text", "json"} {
+			var errOut bytes.Buffer
+			code := run(t.Context(), []string{"-repo", dir, "-format", format}, failWriter{}, &errOut)
+			if code != want || !strings.Contains(errOut.String(), "disk full") {
+				t.Errorf("%s: exit %d, stderr %q; want %d, disk full", format, code, errOut.String(), want)
+			}
 		}
+		_ = os.Remove(filepath.Join(dir, filepath.FromSlash(pkg("a", 1).Path))) // broken in the second round
 	}
+}
+
+// Errors name things the server chose; they must not control the terminal.
+func TestStderrIsClean(t *testing.T) {
+	tr := testrepo.New(t)
+	tr.Handle(testrepo.RepomdPath, testrepo.Content([]byte("<repomd><data type=\"\u009b31m\"><size>-1</size></data><data type=\"primary\"><checksum type=\"sha1\">"+strings.Repeat("0", 40)+"</checksum></data></repomd>")))
+	_, _, errOut := rpmguard(t.Context(), "-repo", tr.URL.String())
+	if strings.Contains(errOut, "\u009b") || !strings.Contains(errOut, `\u009b31m`) {
+		t.Errorf("stderr = %q, want the control character escaped", errOut)
+	}
+}
+
+// Ctrl-C right after the last result: nothing was cut off.
+func TestInterruptedAfterTheLast(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	produce := func(visit func(repo.Package) error) error { return visit(pkg("a", 1)) }
+	err := runChecks(ctx, options{concurrency: 1}, "packages", 1, produce, okChecker{}, func(check.Result) { cancel() })
+	if err != nil {
+		t.Errorf("error = %v, want nil", err)
+	}
+}
+
+type okChecker struct{}
+
+func (okChecker) Check(_ context.Context, p repo.Package) check.Result {
+	return check.Result{Package: p, Status: check.OK, Size: p.Size}
 }
 
 // If a checker ever says "canceled" when nobody cancelled, packages would
 // drop out of the report. That must be an error, not a smaller success.
 func TestLostResultsAreAnError(t *testing.T) {
-	files := testrepo.Metadata(t, pkg("a", 1), pkg("b", 1))
-	repomd, err := repo.ReadRepomd(bytes.NewReader(files[testrepo.RepomdPath]))
-	if err != nil {
-		t.Fatal(err)
-	}
-	data, _ := repomd.Primary()
-	primary, err := repo.LoadPrimary(bytes.NewReader(files[testrepo.PrimaryPath]), data, t.TempDir(), maxPrimary, maxOpenPrimary)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer primary.Close()
-	err = checkPackages(t.Context(), options{concurrency: 1}, primary, cancelledChecker{}, &report.Report{}, newProgress(nil, true))
-	if err == nil || !strings.Contains(err.Error(), "only 0 of 2") {
+	produce := func(visit func(repo.Package) error) error { return visit(pkg("a", 1)) }
+	err := runChecks(t.Context(), options{concurrency: 1}, "packages", 1, produce, cancelledChecker{}, func(check.Result) {})
+	if err == nil || !strings.Contains(err.Error(), "only 0 of 1 packages") {
 		t.Errorf("error = %v, want one saying packages were not checked", err)
 	}
 }

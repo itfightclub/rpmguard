@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "repo": "https://mirror.example.com/almalinux/9/BaseOS/x86_64/os/",
+  "complete": true,
+  "metadata": {
+    "revision": "1765360000",
+    "checksum": "ok",
+    "checksum_type": "sha256",
+    "packages": 1,
+    "files": {
+      "checked": 5,
+      "ok": 1,
+      "size_unknown": 1,
+      "size_mismatch": 1,
+      "missing": 1,
+      "error": 1
+    },
+    "problems": [
+      {
+        "type": "filelists",
+        "path": "repodata/filelists.xml.gz",
+        "url": "https://mirror.example.com/almalinux/9/BaseOS/x86_64/os/repodata/filelists.xml.gz",
+        "status": "missing",
+        "expected_size": 1000
+      },
+      {
+        "type": "group",
+        "path": "repodata/group.xml.gz",
+        "url": "https://mirror.example.com/almalinux/9/BaseOS/x86_64/os/repodata/group.xml.gz",
+        "status": "size_mismatch",
+        "expected_size": 1000,
+        "actual_size": 7
+      },
+      {
+        "type": "modules",
+        "path": "repodata/modules.xml.gz",
+        "url": "https://mirror.example.com/almalinux/9/BaseOS/x86_64/os/repodata/modules.xml.gz",
+        "status": "size_unknown",
+        "expected_size": 1000
+      },
+      {
+        "type": "updateinfo",
+        "path": "repodata/updateinfo.xml.gz",
+        "url": "https://mirror.example.com/almalinux/9/BaseOS/x86_64/os/repodata/updateinfo.xml.gz",
+        "status": "error",
+        "expected_size": 1000,
+        "error": "403 Forbidden"
+      }
+    ]
+  },
+  "summary": {
+    "checked": 1,
+    "ok": 1,
+    "size_unknown": 0,
+    "size_mismatch": 0,
+    "missing": 0,
+    "error": 0
+  },
+  "problems": [],
+  "exit_code": 3
+}

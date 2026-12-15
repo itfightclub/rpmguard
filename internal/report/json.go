@@ -1,8 +1,13 @@
 package report
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
+	"unicode"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/itfightclub/rpmguard/internal/check"
 )
@@ -29,6 +34,11 @@ type jsonMetadata struct {
 	Checksum     string `json:"checksum"`
 	ChecksumType string `json:"checksum_type"`
 	Packages     *int   `json:"packages,omitempty"` // a pointer, so 0 is shown but unknown isn't
+
+	// The other files repomd.xml lists. The primary is described by
+	// checksum and the document's error.
+	Files    jsonSummary   `json:"files"`
+	Problems []jsonProblem `json:"problems"`
 }
 
 type jsonSummary struct {
@@ -41,7 +51,8 @@ type jsonSummary struct {
 }
 
 type jsonProblem struct {
-	Package      string       `json:"package"`
+	Package      string       `json:"package,omitempty"`
+	Type         string       `json:"type,omitempty"` // of a metadata file, e.g. "filelists"
 	Path         string       `json:"path"`
 	URL          string       `json:"url,omitempty"` // the one checked, after redirects
 	Status       check.Status `json:"status"`
@@ -58,25 +69,73 @@ func (r *Report) JSON(w io.Writer) error {
 		Complete:      !r.Interrupted && r.Err == nil,
 		Limit:         r.Limit,
 		Hosts:         r.Hosts,
-		Summary: jsonSummary{
-			Checked: r.checked, OK: r.counts[check.OK], SizeUnknown: r.counts[check.SizeUnknown],
-			SizeMismatch: r.counts[check.SizeMismatch], Missing: r.counts[check.Missing], Error: r.counts[check.Error],
-		},
-		Problems: []jsonProblem{}, // [] rather than null
-		ExitCode: r.ExitCode(),
+		Summary:       r.packages.jsonSummary(),
+		Problems:      r.packages.jsonProblems(),
+		ExitCode:      r.ExitCode(),
 	}
 	if r.Err != nil {
 		doc.Error = r.Err.Error()
 	}
 	if m := r.Metadata; m != nil {
-		doc.Metadata = &jsonMetadata{Revision: m.Revision, Checksum: m.Checksum, ChecksumType: m.ChecksumType}
-		if m.Checksum == ChecksumOK {
+		doc.Metadata = &jsonMetadata{
+			Revision: m.Revision, Checksum: m.Checksum, ChecksumType: m.ChecksumType,
+			Files: r.files.jsonSummary(), Problems: r.files.jsonProblems(),
+		}
+		for i := range doc.Metadata.Problems {
+			p := &doc.Metadata.Problems[i]
+			p.Type, p.Package = p.Package, ""
+		}
+		if m.Loaded {
 			doc.Metadata.Packages = &m.Packages
 		}
 	}
-	for _, p := range r.sorted() {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetIndent("", "  ")
+	enc.SetEscapeHTML(false) // URLs stay readable
+	if err := enc.Encode(doc); err != nil {
+		return err
+	}
+	_, err := w.Write(escapeUnprintable(b.Bytes()))
+	return err
+}
+
+// escapeUnprintable writes characters that could control a terminal or
+// change the text direction as \u escapes. encoding/json does that only
+// below U+0020. Anything outside ASCII is inside a string, where an escape
+// means the same.
+func escapeUnprintable(doc []byte) []byte {
+	out := make([]byte, 0, len(doc))
+	for _, c := range string(doc) {
+		switch {
+		case c < 0x7f || unicode.IsPrint(c):
+			out = utf8.AppendRune(out, c)
+		case c > 0xffff:
+			hi, lo := utf16.EncodeRune(c)
+			out = fmt.Appendf(out, `\u%04x\u%04x`, hi, lo)
+		default:
+			out = fmt.Appendf(out, `\u%04x`, c)
+		}
+	}
+	return out
+}
+
+func (t *tally) jsonSummary() jsonSummary {
+	return jsonSummary{
+		Checked: t.checked, OK: t.counts[check.OK], SizeUnknown: t.counts[check.SizeUnknown],
+		SizeMismatch: t.counts[check.SizeMismatch], Missing: t.counts[check.Missing], Error: t.counts[check.Error],
+	}
+}
+
+func (t *tally) jsonProblems() []jsonProblem {
+	out := []jsonProblem{} // [] rather than null
+	for _, p := range t.sorted() {
+		name := p.Package.Name
+		if p.Package.Version != "" { // a metadata file has only a name
+			name = p.Package.NEVRA()
+		}
 		j := jsonProblem{
-			Package: p.Package.NEVRA(), Path: p.Package.Path, URL: p.URL, Status: p.Status,
+			Package: name, Path: p.Package.Path, URL: p.URL, Status: p.Status,
 			ExpectedSize: known(p.Package.Size), ActualSize: known(p.Size),
 		}
 		if p.Status == check.Error {
@@ -85,12 +144,9 @@ func (r *Report) JSON(w io.Writer) error {
 				j.Error = p.Err.Error()
 			}
 		}
-		doc.Problems = append(doc.Problems, j)
+		out = append(out, j)
 	}
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	enc.SetEscapeHTML(false) // URLs stay readable
-	return enc.Encode(doc)
+	return out
 }
 
 func known(size int64) *int64 {

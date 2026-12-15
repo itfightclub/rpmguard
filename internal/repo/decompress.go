@@ -11,10 +11,15 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 	"github.com/ulikunitz/xz"
+	"github.com/ulikunitz/xz/lzma"
 )
 
 // ErrTooLarge is returned when decompressed metadata exceeds the allowed size.
 var ErrTooLarge = errors.New("decompressed metadata exceeds the size limit")
+
+// ErrUnsupported means the metadata may be fine but this program can't read
+// it: another compression format or encoding, or a decoder window over the cap.
+var ErrUnsupported = errors.New("unsupported metadata")
 
 // format is a metadata compression format: chosen by the href suffix, then
 // confirmed by the first bytes of the content (ADR 0002).
@@ -55,7 +60,7 @@ func Decompress(r io.Reader, href string, maxBytes int64) (io.ReadCloser, error)
 
 	f, ok := formatFor(href)
 	if !ok {
-		return nil, fmt.Errorf("decompress %s: unsupported metadata format (want .xml, .gz, .xz or .zst)", href)
+		return nil, fmt.Errorf("decompress %s: %w: format (want .xml, .gz, .xz or .zst)", href, ErrUnsupported)
 	}
 
 	// Peek doesn't consume, so the decoder still sees the whole stream.
@@ -166,7 +171,11 @@ func (l *limitedReadCloser) Read(p []byte) (int, error) {
 	if l.remaining < 0 {
 		return n + int(l.remaining), fmt.Errorf("decompress %s: %w", l.href, ErrTooLarge)
 	}
-	if err != nil && !errors.Is(err, io.EOF) {
+	var dict *lzma.ErrDictSize
+	switch {
+	case errors.Is(err, zstd.ErrWindowSizeExceeded), errors.As(err, &dict):
+		err = fmt.Errorf("decompress %s: %w: %w", l.href, ErrUnsupported, err)
+	case err != nil && !errors.Is(err, io.EOF):
 		err = fmt.Errorf("decompress %s: %w", l.href, err)
 	}
 	return n, err

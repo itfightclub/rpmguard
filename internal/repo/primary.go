@@ -63,16 +63,18 @@ type xmlLocation struct {
 // shorter package list:
 //   - malformed or truncated XML, including an empty body;
 //   - a root element other than <metadata> in the primary namespace;
-//   - a non-UTF-8 encoding;
+//   - a non-UTF-8 encoding (ErrUnsupported);
+//   - a packages="N" attribute on the root that isn't the number of packages;
 //   - a package without exactly one name, arch, version (ver and rel) and
 //     <location href>, with a repeated element, or with an invalid size.
 func ReadPackages(r io.Reader, visit func(Package) error) error {
 	dec := xml.NewDecoder(r)
 	// Called only when the XML declares a non-UTF-8 encoding.
 	dec.CharsetReader = func(label string, _ io.Reader) (io.Reader, error) {
-		return nil, fmt.Errorf("unsupported encoding %q: primary metadata must be UTF-8", label)
+		return nil, fmt.Errorf("%w: encoding %q: primary metadata must be UTF-8", ErrUnsupported, label)
 	}
 	n := 0           // packages seen, for error messages
+	declared := -1   // packages="N" on the root; -1 if absent
 	sawRoot := false // an empty or cut-off file may have no root element at all
 
 	for {
@@ -80,6 +82,9 @@ func ReadPackages(r io.Reader, visit func(Package) error) error {
 		if errors.Is(err, io.EOF) {
 			if !sawRoot {
 				return errors.New("no <metadata> element: empty or truncated primary metadata")
+			}
+			if declared >= 0 && declared != n {
+				return fmt.Errorf("primary metadata says it lists %d packages, but has %d", declared, n)
 			}
 			return nil
 		}
@@ -98,6 +103,14 @@ func ReadPackages(r io.Reader, visit func(Package) error) error {
 					start.Name.Local, start.Name.Space, commonNamespace)
 			}
 			sawRoot = true
+			for _, a := range start.Attr {
+				if a.Name.Space != "" || a.Name.Local != "packages" {
+					continue
+				}
+				if declared, err = strconv.Atoi(a.Value); err != nil || declared < 0 {
+					return fmt.Errorf("invalid <metadata packages=%q>", a.Value)
+				}
+			}
 			continue
 		}
 		if start.Name.Local != "package" || start.Name.Space != commonNamespace {

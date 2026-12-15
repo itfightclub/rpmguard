@@ -18,11 +18,12 @@ import (
 const (
 	RepomdPath  = "repodata/repomd.xml"
 	PrimaryPath = "repodata/primary.xml.gz"
+	OtherPath   = "repodata/filelists.xml.gz" // listed, but not a real one
 	Revision    = "1765360000"
 )
 
 // Metadata returns a valid repomd.xml and gzipped primary.xml listing pkgs,
-// by path.
+// and a filelists file, by path.
 func Metadata(t testing.TB, pkgs ...repo.Package) map[string][]byte {
 	t.Helper()
 	var primary bytes.Buffer
@@ -48,12 +49,14 @@ func Metadata(t testing.TB, pkgs ...repo.Package) map[string][]byte {
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
 	}
+	other := []byte("filelists")
 	repomd := fmt.Sprintf(`<repomd xmlns="http://linux.duke.edu/metadata/repo">
 <revision>%s</revision>
 <data type="primary"><checksum type="sha256">%x</checksum><location href="%s"/><size>%d</size><open-size>%d</open-size></data>
+<data type="filelists"><checksum type="sha256">00</checksum><location href="%s"/><size>%d</size></data>
 </repomd>
-`, Revision, sha256.Sum256(gz.Bytes()), PrimaryPath, gz.Len(), primary.Len())
-	return map[string][]byte{RepomdPath: []byte(repomd), PrimaryPath: gz.Bytes()}
+`, Revision, sha256.Sum256(gz.Bytes()), PrimaryPath, gz.Len(), primary.Len(), OtherPath, len(other))
+	return map[string][]byte{RepomdPath: []byte(repomd), PrimaryPath: gz.Bytes(), OtherPath: other}
 }
 
 func escape(s string) string {

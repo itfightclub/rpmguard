@@ -39,6 +39,9 @@ const (
 )
 
 func main() {
+	// Without this, writing to a closed pipe (rpmguard | head -1) kills the
+	// program with its own exit code. Now the write fails and run handles it.
+	signal.Ignore(syscall.SIGPIPE)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	// After the first signal, restore the default handling: a second Ctrl-C
 	// ends the program at once.
@@ -52,43 +55,48 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	opt, err := parseFlags(args, stdout, stderr)
 	switch {
 	case errors.Is(err, errHelp):
-		return 0
+		return report.ExitOK
 	case err != nil:
-		return 2 // parseFlags has printed it
+		return report.ExitUsage // parseFlags has printed it
 	}
 
 	rep := &report.Report{Repo: source.Display(opt.repo), Limit: opt.limit}
 	prog := newProgress(stderr, opt.quiet)
 	err = checkRepo(ctx, opt, rep, prog)
 	prog.clear()
-	switch {
-	case err != nil && ctx.Err() != nil:
-		rep.Interrupted = true
-	case err != nil:
-		rep.Err = err
-		fmt.Fprintln(stderr, "rpmguard:", report.Clean(err.Error()))
+	if settle(rep, err, ctx.Err() != nil); rep.Err != nil {
+		fmt.Fprintln(stderr, "rpmguard:", report.Clean(rep.Err.Error()))
 	}
 
 	code := rep.ExitCode()
 	switch {
 	case opt.format == "json":
 		err = rep.JSON(stdout)
-	case code == 2 && rep.Checked() == 0:
+	case code == report.ExitNoRepomd:
 		return code // nothing to report but the error
 	default:
 		err = rep.Text(stdout, opt.quiet)
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, "rpmguard: writing the report:", err)
-		if code != 1 { // definite problems keep priority
-			code = 2
+		if code == report.ExitOK {
+			code = report.ExitIncomplete // a report nobody got is not a success
 		}
 	}
 	return code
 }
 
-// checkRepo reads and verifies the metadata, then checks the packages, and
-// records everything in rep. An error means the run did not finish.
+// settle records how the run ended. An interrupt explains any error, except
+// metadata already found to be broken: that stays in the report.
+func settle(rep *report.Report, err error, interrupted bool) {
+	rep.Interrupted = err != nil && interrupted
+	if !rep.Interrupted || report.BrokenMetadata(err) {
+		rep.Err = err
+	}
+}
+
+// checkRepo reads repomd.xml, checks the files it lists, then the packages,
+// and records everything in rep. An error means the run did not finish.
 func checkRepo(ctx context.Context, opt options, rep *report.Report, prog *progress) error {
 	userAgent := "rpmguard/" + version + " (+https://github.com/itfightclub/rpmguard)"
 	transport := newTransport(opt)
@@ -102,11 +110,14 @@ func checkRepo(ctx context.Context, opt options, rep *report.Report, prog *progr
 	if err != nil {
 		return err
 	}
-	primary, err := loadMetadata(ctx, src, rep)
+	repomd, err := readRepomd(ctx, src)
 	if err != nil {
 		return err
 	}
-	defer primary.Close()
+	data, _ := repomd.Primary() // readRepomd has checked that it's there
+	rep.Metadata = &report.Metadata{
+		Revision: repomd.Revision, Checksum: report.ChecksumNotVerified, ChecksumType: data.Checksum.Type,
+	}
 
 	var checker check.Checker
 	switch s := src.(type) {
@@ -124,6 +135,17 @@ func checkRepo(ctx context.Context, opt options, rep *report.Report, prog *progr
 	default:
 		return fmt.Errorf("no checker for %T (a bug in rpmguard)", src)
 	}
+
+	// The other files first: they are few, and worth reporting even if the
+	// primary turns out to be unusable.
+	if err := checkFiles(ctx, opt, repomd, checker, rep); err != nil {
+		return err
+	}
+	primary, err := loadPrimary(ctx, src, data, rep.Metadata)
+	if err != nil {
+		return fmt.Errorf("primary metadata: %w", err)
+	}
+	defer primary.Close()
 	return checkPackages(ctx, opt, primary, checker, rep, prog)
 }
 
@@ -140,36 +162,36 @@ func newTransport(opt options) *http.Transport {
 	return t
 }
 
-// loadMetadata reads repomd.xml and loads the primary metadata it names.
-func loadMetadata(ctx context.Context, src source.Source, rep *report.Report) (*repo.PrimaryFile, error) {
-	repomd, err := readRepomd(ctx, src)
+// loadPrimary downloads, verifies and parses the primary metadata, and
+// records in m how far it got.
+func loadPrimary(ctx context.Context, src source.Source, data repo.Data, m *report.Metadata) (*repo.PrimaryFile, error) {
+	if data.Location.Base != "" {
+		// Looking for it under the repository could wrongly find it missing.
+		return nil, errors.New("stored outside the repository (xml:base), which is not supported")
+	}
+	rc, err := src.Open(ctx, data.Location.Href)
 	if err != nil {
 		return nil, err
 	}
-	rep.Metadata = &report.Metadata{Revision: repomd.Revision, Checksum: report.ChecksumNotVerified}
-	data, ok := repomd.Primary()
-	if !ok {
-		return nil, fmt.Errorf("%s lists no primary metadata", repomdHref)
-	}
-	rep.Metadata.ChecksumType = data.Checksum.Type
-
-	rc, err := src.Open(ctx, data.Location.Href)
-	if err != nil {
-		return nil, fmt.Errorf("primary metadata: %w", err)
-	}
 	defer rc.Close()
-	primary, err := repo.LoadPrimary(rc, data, "", maxPrimary, maxOpenPrimary)
+	spool, err := repo.Spool(repo.WithContext(ctx, rc), data, "", maxPrimary)
 	if err != nil {
 		if errors.Is(err, repo.ErrChecksumMismatch) {
-			rep.Metadata.Checksum = report.ChecksumMismatch
+			m.Checksum = report.ChecksumMismatch
 		}
-		return nil, fmt.Errorf("primary metadata: %w", err)
+		return nil, err
 	}
-	rep.Metadata.Checksum = report.ChecksumOK
-	rep.Metadata.Packages = primary.Count()
+	m.Checksum = report.ChecksumOK
+	primary, err := repo.LoadPrimary(ctx, spool, data, maxOpenPrimary)
+	if err != nil {
+		return nil, err
+	}
+	m.Loaded, m.Packages = true, primary.Count()
 	return primary, nil
 }
 
+// readRepomd returns repomd.xml if it makes sense: the primary is listed,
+// with a checksum, and no size is negative.
 func readRepomd(ctx context.Context, src source.Source) (repo.Repomd, error) {
 	rc, err := src.Open(ctx, repomdHref)
 	if err != nil {
@@ -187,7 +209,46 @@ func readRepomd(ctx context.Context, src source.Source) (repo.Repomd, error) {
 	if err != nil {
 		return repo.Repomd{}, fmt.Errorf("%s: %w", repomdHref, err)
 	}
+	data, ok := repomd.Primary()
+	if !ok {
+		return repo.Repomd{}, fmt.Errorf("%s lists no primary metadata", repomdHref)
+	}
+	if _, err := repo.NewVerifyingReader(nil, data.Checksum); err != nil {
+		return repo.Repomd{}, fmt.Errorf("%s: primary: %w", repomdHref, err)
+	}
+	for _, d := range repomd.Data {
+		if d.Size < 0 || d.OpenSize < 0 {
+			return repo.Repomd{}, fmt.Errorf("%s: %s: negative size", repomdHref, d.Type)
+		}
+	}
 	return repomd, nil
+}
+
+// checkFiles checks that the files repomd.xml lists exist with the right
+// size, except the primary, which is downloaded anyway. -limit is only about
+// packages.
+func checkFiles(ctx context.Context, opt options, repomd repo.Repomd, c check.Checker, rep *report.Report) error {
+	primary, _ := repomd.Primary()
+	var files []repo.Package
+	for _, d := range repomd.Data {
+		if d.Location == primary.Location {
+			continue
+		}
+		f := repo.Package{Name: d.Type, Path: d.Location.Href, Base: d.Location.Base, Size: d.Size}
+		if f.Size == 0 {
+			f.Size = -1 // repomd gives none
+		}
+		files = append(files, f)
+	}
+	produce := func(visit func(repo.Package) error) error {
+		for _, f := range files {
+			if err := visit(f); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return runChecks(ctx, opt, "metadata files", len(files), produce, c, rep.AddFile)
 }
 
 var errLimit = errors.New("limit reached")
@@ -212,19 +273,29 @@ func checkPackages(ctx context.Context, opt options, primary *repo.PrimaryFile, 
 		}
 		return err
 	}
+	return runChecks(ctx, opt, "packages", total, produce, c, func(r check.Result) {
+		rep.Add(r)
+		prog.update(rep.Checked(), total, rep.Problems())
+	})
+}
+
+// runChecks checks the total files that produce lists and hands every result
+// to add. It is an error if any are left out.
+func runChecks(ctx context.Context, opt options, what string, total int, produce func(func(repo.Package) error) error, c check.Checker, add func(check.Result)) error {
+	done := 0
 	err := check.Run(ctx, produce, c, opt.concurrency, func(r check.Result) {
 		if errors.Is(r.Err, context.Canceled) {
 			return // cut off, so not checked
 		}
-		rep.Add(r)
-		prog.update(rep.Checked(), total, rep.Problems())
+		done++
+		add(r)
 	})
 	switch {
-	case rep.Checked() == total:
+	case done == total:
 		return nil // also when Ctrl-C came just after the last one
 	case err != nil:
 		return err
 	}
-	// Never report success for packages that were silently skipped.
-	return fmt.Errorf("only %d of %d packages were checked (a bug in rpmguard)", rep.Checked(), total)
+	// Never report success for files that were silently skipped.
+	return fmt.Errorf("only %d of %d %s were checked (a bug in rpmguard)", done, total, what)
 }

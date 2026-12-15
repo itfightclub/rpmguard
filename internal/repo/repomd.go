@@ -39,6 +39,7 @@ type Checksum struct {
 // "repodata/<hash>-primary.xml.gz".
 type Location struct {
 	Href string `xml:"href,attr"`
+	Base string `xml:"http://www.w3.org/XML/1998/namespace base,attr"` // rare; see Package.Base
 }
 
 // Primary returns the data entry of type "primary", if there is one.
