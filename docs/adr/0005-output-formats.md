@@ -26,7 +26,10 @@ Settled in M5 (the author approved samples of both formats first):
   is false. A mistyped flag only prints to stderr.
 - Both formats name the hosts contacted for packages and the final URL of a redirected one: rpmguard follows
   redirects and `xml:base` to any http(s) host, so the reader should see where the answer came from.
-- Text escapes unprintable characters, because names and errors come from the repository and could otherwise control
+- Metadata files other than the primary have their own sections in text, and `metadata.files` and
+  `metadata.problems` in JSON, so `summary` and `problems` stay about packages.
+- Printed URLs never include credentials, a query or a fragment: redirects can lead to signed URLs (M5 review).
+- Both formats escape unprintable characters, because names and errors come from the repository and could otherwise control
   the terminal or fake a line of the report.
 - Progress goes to stderr, only if that is a terminal, and never with `-quiet`.
 

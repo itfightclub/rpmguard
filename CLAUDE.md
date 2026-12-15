@@ -8,9 +8,9 @@ milestones, and [docs/adr/](docs/adr/) for decisions. The project is also a publ
 
 ## Status: M0-M5 done; M6 next (integration tests, recorded fixtures, v0.1 release notes)
 
-The CLI works end to end: `cmd/rpmguard` (`run` in main.go, flags.go, progress.go) wires `source` -> `repo.LoadPrimary`
--> `check.Run` -> `report.Report`. This looks like a learning project, so keep changes small and explain non-obvious Go
-idioms when asked.
+The CLI works end to end: `cmd/rpmguard` (`run` in main.go, flags.go, progress.go) wires `source` -> `repo.Spool`,
+`repo.LoadPrimary` -> `check.Run` -> `report.Report`. This looks like a learning project, so keep changes small and
+explain non-obvious Go idioms when asked.
 
 ## Commands
 
@@ -102,8 +102,8 @@ parse once as a dry run (`repo.LoadPrimary`) -> `PrimaryFile.Packages(visit)` ->
 - **Be gentle with other people's servers** (ADR 0003): per-host rate limit (default 10/s), concurrency 3 (ceiling
   32 without `-allow-high-concurrency`), honour 429/`Retry-After`, stop calling a host after 20 consecutive
   failures. Never make a default more aggressive without asking.
-- **Exit codes are an interface:** 0 OK, 1 definite problems, 2 usage/could not start, 3 some packages could not be
-  checked (ADR 0004; table in the README). Don't change them without asking.
+- **Exit codes are an interface:** 0 OK, 1 usage, 2 repomd.xml unusable, 3 broken metadata, 4 incomplete,
+  5 broken packages; definite problems (5, 3) win over 4 (ADR 0004; table in the README). Don't change them without asking.
 
 ## Metadata notes
 

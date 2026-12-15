@@ -195,7 +195,7 @@ func TestLocalDanglingSymlinkEscape(t *testing.T) {
 
 // Known limitation, pinned here: os.Root refuses every absolute symlink, even
 // one whose target is inside the root. Such a repository reads as Error
-// (exit 3), never as Missing or OK. See the README's local repository notes
+// (exit 4), never as Missing or OK. See the README's local repository notes
 // and LocalChecker's doc comment.
 func TestLocalAbsoluteSymlinkInsideRoot(t *testing.T) {
 	if runtime.GOOS == "windows" {

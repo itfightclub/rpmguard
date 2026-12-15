@@ -32,7 +32,7 @@ Behaviour:
   `Missing` (ADR 0004).
 - **Circuit breaker.** After 20 consecutive failures (timeouts, 5xx, connection errors) from one host, rpmguard
   sends that host no more requests. Its remaining packages are reported as `Error` ("host stopped responding") and
-  the run exits 3. Other hosts continue.
+  the run exits 4. Other hosts continue.
 - **Identify ourselves.** User-Agent: `rpmguard/<version> (+https://github.com/itfightclub/rpmguard)`, so mirror
   admins can see what is calling them and block or contact us.
 - **Streaming is kept** (ADR 0001): a small buffered channel feeds the workers, so the parser waits when workers
@@ -61,7 +61,13 @@ Behaviour:
   a success or failure for its own host. A redirect loop or a non-http(s) target is `Error` but not a host
   failure (M4 review: with Go's built-in following, a healthy redirector could be stopped).
 - Cancellation is never retried and never counts as a failure.
-- The CLI (M5) enforces the ceiling of 32 and refuses `-rate 0` and `-rate inf`; only the word `unlimited` turns the
+- **The rate limit goes by host name, not host:port** (M5 review): a mirror that redirects every request from http to
+  https got twice the rate. The circuit breaker stays per host:port, or the answers of a healthy http port would keep
+  resetting the failures of a dead https one.
+- Known gap: if a server closes a reused connection without answering, Go's HTTP client sends the HEAD again by
+  itself, which the limiter doesn't see. Preventing that needs a new connection per request, which is harder on the
+  server.
+- The CLI (M5) enforces the ceiling of 32 (1024 with the override) and refuses `-rate 0` and `-rate inf`; only the word `unlimited` turns the
   limit off.
 - `-timeout` bounds connecting and waiting for an answer. Downloading the metadata itself may take up to 10 minutes,
   since a large primary on a slow link takes longer than any one answer should. Metadata requests (two per run) are

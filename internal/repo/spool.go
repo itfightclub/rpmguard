@@ -10,7 +10,7 @@ import (
 )
 
 // ErrSizeMismatch means the data is not the size repomd.xml says it is.
-// Like ErrChecksumMismatch, it is a definite problem (exit 1).
+// Like ErrChecksumMismatch, it is a definite problem (exit 3).
 var ErrSizeMismatch = errors.New("metadata size mismatch")
 
 // SpooledFile is verified metadata held in a temporary file. Read it, then

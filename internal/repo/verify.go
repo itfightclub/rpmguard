@@ -14,7 +14,7 @@ import (
 
 // ErrChecksumMismatch means the data read does not match the checksum the
 // repository published for it: the metadata is corrupt, truncated or stale.
-// That is a definite problem (exit 1), unlike a read error, which means the
+// That is a definite problem (exit 3), unlike a read error, which means the
 // data could not be checked.
 var ErrChecksumMismatch = errors.New("metadata checksum mismatch")
 

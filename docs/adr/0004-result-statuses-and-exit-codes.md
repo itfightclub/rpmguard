@@ -24,34 +24,45 @@ The zero value of `Status` is a sixth, internal one, `Unchecked` (added in M3): 
 never OK, and reports count it as `Error`, so a checker bug can't make a broken repository look healthy.
 `Result.Err` is set exactly when the status is `Error`.
 
-Process exit code:
+Process exit code, revised by the author in M5 before any release so that a higher code means the run got further:
 
 | Exit | Meaning |
 | --- | --- |
 | 0 | Everything checked and OK |
-| 1 | Definite problems: missing, size mismatch, or metadata checksum mismatch |
-| 2 | Usage error, or the run could not start (e.g. repomd.xml unreachable) |
-| 3 | No definite problems, but some packages could not be checked |
+| 1 | Wrong usage |
+| 2 | `repomd.xml` could not be used: missing, unreachable or not valid |
+| 3 | Broken metadata: a file `repomd.xml` lists is missing, has the wrong size or checksum, or can't be parsed |
+| 4 | Incomplete: something after `repomd.xml` could not be checked, or the run was interrupted |
+| 5 | Broken packages: missing or wrong size |
 
-If a run has both definite problems and errors, it exits 1: definite problems take priority.
+**Definite problems win over incomplete**: 5, then 3, then 4. "Highest code wins" would be simpler, but one timeout
+would then hide a missing `filelists` file.
 
-Settled in M5:
+Details:
 
-- **Interrupted** (Ctrl-C, SIGTERM): a partial report; exit 1 if a definite problem was already found, else 3.
-  Checks cut off by the signal are not counted as checked. A second Ctrl-C ends the program at once.
-- **Metadata that contradicts itself** (`<checksum>`, `<size>` or `<open-size>` in repomd.xml) is definite: exit 1.
-  Metadata that can't be fetched or parsed is exit 2, including a primary that repomd.xml names but the server
-  doesn't have (404).
-- **The report can't be written** (stdout closed, disk full): exit 2, unless the run would exit 1.
-- If fewer packages were checked than listed and nobody interrupted, that is an error, never a smaller success.
+- A 404 for `repomd.xml` is 2, not 3: a mistyped `-repo` looks exactly the same. A repository argument that is refused
+  (credentials, unknown scheme, no such directory) is also 2.
+- Every file `repomd.xml` lists is checked for existence and size, because dnf needs more than the primary. They are
+  checked before the packages, also if the primary is unusable, and `-limit` doesn't apply to them.
+- A primary that rpmguard can't read for its own reasons (over its size cap, unsupported compression or encoding,
+  `xml:base`) is 4. Verified bytes that aren't a valid package list, or whose `packages="N"` is not the number of
+  packages, are 3.
+- **Interrupted** (Ctrl-C, SIGTERM): a partial report; 3 or 5 if such a problem was already found, else 4. Checks cut
+  off by the signal are not counted as checked. A second Ctrl-C ends the program at once.
+- **The report can't be written** (disk full, closed pipe): 4 instead of 0; other codes stay. Not detected if stdout is
+  closed outright (`>&-`), because Go then opens `/dev/null` in its place.
+- If fewer files were checked than listed and nobody interrupted, that is an error (4), never a smaller success.
+
+The first version was 1 for all definite problems, 2 for usage errors and runs that couldn't start, and 3 for
+incomplete runs.
 
 ## Consequences
 
-- `rpmguard ... || alert` works; scripts can treat 3 as "retry later" rather than "page someone".
+- `rpmguard ... || alert` works; scripts can treat 4 as "retry later" rather than "page someone".
 - The exit codes are a public interface: change them only with an ADR. The author wants room to add more later.
 - 403 counts as `Error`, not `Missing`: some mirrors return 403 for paths they don't have, but treating it as
   missing would break the core rule.
 
 ## Alternatives considered
 
-- **Fold "could not check" into 1:** simpler, but loses exactly the distinction the project exists to make.
+- **Fold "could not check" into the definite problems:** simpler, but loses exactly the distinction the project exists to make.

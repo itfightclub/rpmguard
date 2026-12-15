@@ -18,12 +18,14 @@ fetching only headers or file stats.
 1. Read `repodata/repomd.xml` and find the location of the **primary** metadata.
 2. Fetch the primary metadata, check its size and checksum against `repomd.xml` before using it, then decompress
    it (gzip, xz or zstd) and stream it, so large repositories are never held in memory all at once.
-3. For each package entry, check the file:
+3. Check that the other files `repomd.xml` lists (`filelists`, `other`, `updateinfo` and so on) exist with the right
+   size. They are not downloaded.
+4. For each package entry, check the file:
    - **Remote repositories:** send an HTTP `HEAD` request and compare `Content-Length` with the size in the metadata.
    - **Local repositories:** `stat` the file under the repository root and compare its size. Nothing outside the
      root is ever looked at. Symlinks are followed only if they are relative and stay inside the root: a symlink with
      an absolute target is reported as "could not check", even if it points into the repository.
-4. Print a report as plain text or JSON.
+5. Print a report as plain text or JSON.
 
 Every result separates **"missing"** (the package is definitely absent) from **"could not check"** (a network
 error, a timeout, permission denied, and so on), so a failed check is never reported as a missing file.
@@ -50,11 +52,11 @@ rpmguard -repo /srv/repos/myrepo -format json
 | --- | --- | --- |
 | `-repo` | (required) | Repository URL (`http`, `https`, `file`) or local directory. Credentials in the URL are refused |
 | `-format` | `text` | `text` or `json` |
-| `-limit` | `0` | Check only the first N packages; 0 means all |
+| `-limit` | `0` | Check only the first N packages; 0 means all. The metadata files are always checked |
 | `-quiet` | off | Print only the summary line (text format), and no progress |
 | `-rate` | `10` | Most requests per second to any one host, or `unlimited` |
 | `-concurrency` | `3` | Checks to run at the same time, at most 32 |
-| `-allow-high-concurrency` | off | Allow more than 32. Only for servers you run yourself |
+| `-allow-high-concurrency` | off | Allow more than 32 (up to 1024). Only for servers you run yourself |
 | `-timeout` | `15s` | How long to wait for an answer to one request |
 
 The defaults are deliberately gentle, because most mirrors are run by volunteers
@@ -63,14 +65,21 @@ The defaults are deliberately gentle, because most mirrors are run by volunteers
 
 ### Exit codes
 
+Higher means the run got further:
+
 | Code | Meaning |
 | --- | --- |
 | 0 | Everything checked and OK |
-| 1 | Definite problems: a missing package, a wrong size, or metadata that doesn't match its own checksum or size |
-| 2 | Wrong usage, or the run could not start or finish (e.g. `repomd.xml` unreachable) |
-| 3 | No definite problems, but some packages could not be checked, or the run was interrupted |
+| 1 | Wrong usage, such as a mistyped flag |
+| 2 | `repomd.xml` could not be used: missing, unreachable or not valid. Check `-repo` first |
+| 3 | Broken metadata: a file `repomd.xml` lists is missing, has the wrong size or checksum, or can't be parsed |
+| 4 | Incomplete: something could not be checked, or the run was interrupted |
+| 5 | Broken packages: missing or wrong size |
 
-Definite problems win: a run that finds a missing package exits 1 even if other checks failed or you pressed Ctrl-C.
+Definite problems win over 4: with a missing `filelists` file and a package that timed out, the exit code is 3. So 3 and
+5 mean the repository is broken, and 4 means try again later. The report lists everything found, whatever the code.
+
+If stdout is closed outright (`rpmguard ... >&-`), the report is lost without an error.
 
 ### Output
 
@@ -98,7 +107,9 @@ field). Packages that are OK are only counted. Errors also go to stderr.
   "schema_version": 1,
   "repo": "https://mirror.example.com/almalinux/9/BaseOS/x86_64/os/",
   "complete": true,
-  "metadata": { "revision": "1765360000", "checksum": "ok", "checksum_type": "sha256", "packages": 1661 },
+  "metadata": { "revision": "1765360000", "checksum": "ok", "checksum_type": "sha256", "packages": 1661,
+    "files": { "checked": 7, "ok": 7, "size_unknown": 0, "size_mismatch": 0, "missing": 0, "error": 0 },
+    "problems": [] },
   "hosts": ["mirror.example.com:443"],
   "summary": { "checked": 1661, "ok": 1660, "size_unknown": 0, "size_mismatch": 1, "missing": 0, "error": 0 },
   "problems": [
@@ -111,12 +122,16 @@ field). Packages that are OK are only counted. Errors also go to stderr.
       "actual_size": 1024
     }
   ],
-  "exit_code": 1
+  "exit_code": 5
 }
 ```
 
-`complete` is `false` if the run was interrupted or stopped by an error. With `-limit` it stays `true`: compare
-`summary.checked` with `metadata.packages`. New fields may be added; anything else raises `schema_version`.
+`metadata.files` and `metadata.problems` are about the other files `repomd.xml` lists; each problem there has a `type`
+(such as `filelists`) instead of a `package`. The primary file is described by `metadata.checksum` (`ok`, `mismatch` or
+`not_verified`) and `error`.
+
+`complete` is `false` if the run was interrupted or stopped by an error. With `-limit` it stays `true`, and a
+`limit` field gives the number: compare `summary.checked` with `metadata.packages`. New fields may be added; anything else raises `schema_version`.
 
 ## Project layout
 
