@@ -659,6 +659,7 @@ func TestLenientChecksDnfFiles(t *testing.T) {
 		h   http.HandlerFunc
 	}
 	ok, gone, short := testrepo.File(9), testrepo.Status(http.StatusNotFound), testrepo.File(4)
+	sum := fmt.Sprintf(`<checksum type="sha256">%x</checksum>`, sha256.Sum256(make([]byte, 9)))
 	for _, tc := range []struct {
 		name    string
 		entries []entry
@@ -675,7 +676,8 @@ func TestLenientChecksDnfFiles(t *testing.T) {
 		{"zchunk primary", []entry{{"primary_zck", gone}}, 3},
 		{"second primary", []entry{{"primary", gone}}, 3},
 		{"not used by dnf", []entry{{"filelists", gone}, {"other", gone}, {"primary_db", gone}}, 0},
-		{"other size", []entry{{"updateinfo", short}}, 4},
+		{"other size", []entry{{"updateinfo", short}}, 3},
+		{"other size, not downloaded", []entry{{"updateinfo_zck", short}}, 4},
 		{"other size, no checksum", []entry{{"modules", short}}, 0},
 	} {
 		tr := testrepo.New(t)
@@ -685,10 +687,10 @@ func TestLenientChecksDnfFiles(t *testing.T) {
 		for i, e := range tc.entries {
 			path := fmt.Sprintf("repodata/x%d", i)
 			tr.Handle(path, e.h)
-			extra += fmt.Sprintf(`<data type="%s"><checksum type="sha256">00</checksum><location href="%s"/><size>9</size></data>`, e.typ, path)
+			extra += fmt.Sprintf(`<data type="%s">%s<location href="%s"/><size>9</size></data>`, e.typ, sum, path)
 		}
 		if strings.HasSuffix(tc.name, "no checksum") {
-			extra = strings.Replace(extra, `<checksum type="sha256">00</checksum>`, "", 1)
+			extra = strings.Replace(extra, sum, "", 1)
 		}
 		tr.Handle(testrepo.RepomdPath, testrepo.Content([]byte(strings.Replace(s, "</repomd>", extra+"</repomd>", 1))))
 		if code, out, errOut := rpmguard(t.Context(), fast("-repo", tr.URL.String(), "-strict=false")...); code != tc.code {

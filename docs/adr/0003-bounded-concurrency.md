@@ -56,6 +56,8 @@ Behaviour:
   rate, so about 50 successes get it back from half.
 - With more `-retries`, the wait doubles each time up to 30 s, and a package gets only one retry after a
   `Retry-After` pause, so one bad package can't hold the whole host.
+- Downloads of metadata (`repomd.xml`, the primary and up to four small files, ADR 0007) use the same limited
+  connections, but not the rate limit or retries. The small files are only downloaded after their `HEAD` check passed.
 - Circuit breaker: the first two failed attempts of a package count, so many retries of a few bad packages don't stop
   a healthy host; a definite answer resets the
   count. A stopped host also refuses redirects to it.

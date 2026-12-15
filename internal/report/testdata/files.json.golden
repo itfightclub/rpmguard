@@ -8,12 +8,13 @@
     "checksum_type": "sha256",
     "packages": 1,
     "files": {
-      "checked": 5,
+      "checked": 6,
       "ok": 1,
       "size_unknown": 1,
       "size_mismatch": 1,
       "missing": 1,
-      "error": 1
+      "error": 1,
+      "checksum_mismatch": 1
     },
     "problems": [
       {
@@ -36,6 +37,13 @@
         "path": "repodata/modules.xml.gz",
         "url": "https://mirror.example.com/almalinux/9/BaseOS/x86_64/os/repodata/modules.xml.gz",
         "status": "size_unknown",
+        "expected_size": 1000
+      },
+      {
+        "type": "prestodelta",
+        "path": "repodata/prestodelta.xml.gz",
+        "url": "https://mirror.example.com/almalinux/9/BaseOS/x86_64/os/repodata/prestodelta.xml.gz",
+        "status": "checksum_mismatch",
         "expected_size": 1000
       },
       {

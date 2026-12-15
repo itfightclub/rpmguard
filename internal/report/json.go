@@ -37,7 +37,7 @@ type jsonMetadata struct {
 
 	// The other files repomd.xml lists. The primary is described by
 	// checksum and the document's error.
-	Files    jsonSummary   `json:"files"`
+	Files    jsonFiles     `json:"files"`
 	Problems []jsonProblem `json:"problems"`
 }
 
@@ -48,6 +48,12 @@ type jsonSummary struct {
 	SizeMismatch int `json:"size_mismatch"`
 	Missing      int `json:"missing"`
 	Error        int `json:"error"`
+}
+
+// jsonFiles adds what is only checked for metadata files.
+type jsonFiles struct {
+	jsonSummary
+	ChecksumMismatch int `json:"checksum_mismatch"`
 }
 
 type jsonProblem struct {
@@ -79,7 +85,8 @@ func (r *Report) JSON(w io.Writer) error {
 	if m := r.Metadata; m != nil {
 		doc.Metadata = &jsonMetadata{
 			Revision: m.Revision, Checksum: m.Checksum, ChecksumType: m.ChecksumType,
-			Files: r.files.jsonSummary(), Problems: r.files.jsonProblems(),
+			Files:    jsonFiles{r.files.jsonSummary(), r.files.counts[check.ChecksumMismatch]},
+			Problems: r.files.jsonProblems(),
 		}
 		for i := range doc.Metadata.Problems {
 			p := &doc.Metadata.Problems[i]

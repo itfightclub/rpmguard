@@ -6,6 +6,7 @@ import (
 	"crypto/sha512"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -128,6 +129,20 @@ func TestVerifyingReaderExactText(t *testing.T) {
 		}
 		if _, err := io.ReadAll(r); !errors.Is(err, ErrChecksumMismatch) {
 			t.Errorf("%q: error = %v, want ErrChecksumMismatch", value, err)
+		}
+	}
+}
+
+func TestChecksumVerify(t *testing.T) {
+	sum := Checksum{Type: "sha256", Value: fmt.Sprintf("%x", sha256.Sum256([]byte("hello")))}
+	for _, tc := range []struct {
+		content string
+		max     int64
+		want    error
+	}{{"hello", 5, nil}, {"hellO", 5, ErrChecksumMismatch}, {"hell", 5, ErrChecksumMismatch}, {"hello", 4, ErrTooLarge}} {
+		n, err := sum.Verify(strings.NewReader(tc.content), tc.max)
+		if !errors.Is(err, tc.want) || err == nil && n != 5 {
+			t.Errorf("%q, max %d: %d, %v; want %v", tc.content, tc.max, n, err, tc.want)
 		}
 	}
 }

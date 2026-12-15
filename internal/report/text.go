@@ -56,6 +56,7 @@ func (r *Report) header(b *bufio.Writer) {
 func (t *tally) print(b *bufio.Writer, prefix, one, many string) {
 	t.list(b, prefix+"MISSING", check.Missing)
 	t.list(b, prefix+"WRONG SIZE", check.SizeMismatch)
+	t.list(b, prefix+"WRONG CHECKSUM", check.ChecksumMismatch)
 	noun := func(n int) string { return plural(n, one, many) }
 	t.groups(b, prefix+"COULD NOT CHECK", check.Error, noun, func(p check.Result) string { return check.Cause(p.Err) })
 	t.groups(b, prefix+"SIZE UNKNOWN", check.SizeUnknown, noun, func(p check.Result) string {
@@ -155,6 +156,7 @@ func (t *tally) countText() string {
 		text string
 	}{
 		{check.OK, "ok"}, {check.Missing, "missing"}, {check.SizeMismatch, "wrong size"},
+		{check.ChecksumMismatch, "wrong checksum"},
 		{check.Error, "could not be checked"}, {check.SizeUnknown, "size unknown"},
 	} {
 		if n := t.counts[c.s]; n > 0 {

@@ -83,7 +83,9 @@ func (t *tally) add(res check.Result) {
 }
 
 // broken is how many files definitely are not as the metadata says.
-func (t *tally) broken() int { return t.counts[check.Missing] + t.counts[check.SizeMismatch] }
+func (t *tally) broken() int {
+	return t.counts[check.Missing] + t.counts[check.SizeMismatch] + t.counts[check.ChecksumMismatch]
+}
 
 // Checked is the number of packages added.
 func (r *Report) Checked() int { return r.packages.checked }

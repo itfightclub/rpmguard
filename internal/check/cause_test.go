@@ -25,7 +25,7 @@ import (
 // renaming one is a visible decision.
 func TestStatusJSON(t *testing.T) {
 	for s, want := range map[Status]string{
-		OK: `"ok"`, SizeUnknown: `"size_unknown"`, SizeMismatch: `"size_mismatch"`,
+		OK: `"ok"`, SizeUnknown: `"size_unknown"`, SizeMismatch: `"size_mismatch"`, ChecksumMismatch: `"checksum_mismatch"`,
 		Missing: `"missing"`, Error: `"error"`,
 		Unchecked: `"error"`, // a checker bug: never shown as anything better
 	} {

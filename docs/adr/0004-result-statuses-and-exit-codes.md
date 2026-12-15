@@ -18,9 +18,10 @@ Per-package `Status`:
 | `SizeUnknown` | Exists, size not reported | 200 with no Content-Length. Counted as OK, noted in output |
 | `Missing` | Definitely absent | 404, 410, `fs.ErrNotExist` |
 | `SizeMismatch` | Exists, wrong size | Content-Length or `stat` size differs from `<size package>` |
+| `ChecksumMismatch` | Exists, content damaged | Only metadata files that are downloaded (added after M5, ADR 0007) |
 | `Error` | Could not check | timeout, DNS, 5xx, 403, permission denied, unsafe path, unexpected redirect |
 
-The zero value of `Status` is a sixth, internal one, `Unchecked` (added in M3): no checker set a status. It is
+The zero value of `Status` is an internal one, `Unchecked` (added in M3): no checker set a status. It is
 never OK, and reports count it as `Error`, so a checker bug can't make a broken repository look healthy.
 `Result.Err` is set exactly when the status is `Error`.
 
@@ -42,7 +43,8 @@ Details:
 
 - A 404 for `repomd.xml` is 2, not 3: a mistyped `-repo` looks exactly the same. A repository argument that is refused
   (credentials, unknown scheme, no such directory) is also 2.
-- Every file `repomd.xml` lists is checked for existence and size, because dnf needs more than the primary. They are
+- Every file `repomd.xml` lists is checked for existence and size, because dnf needs more than the primary, and the ones
+  dnf always downloads also by checksum (ADR 0007). They are
   checked before the packages, also if the primary is unusable, and `-limit` doesn't apply to them.
 - A primary that rpmguard can't read for its own reasons (over its size cap, unsupported compression or encoding)
   is 4. Verified bytes that aren't a valid package list, or whose `packages="N"` is not the number of

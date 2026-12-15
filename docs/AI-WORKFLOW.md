@@ -430,5 +430,8 @@ package. Also: retries could block a worker for 17 minutes, a 438-byte bzip2 fil
 things dnf refuses were accepted. Fixed with failing tests first; what is left is listed in ADR 0007 as known gaps.
 Claude's comment that packages take "well under 1 MiB" was wrong too: measured, the largest is 1.2 MB.
 
+**Author decided (2026-12-15):** also download the small files dnf always uses and compare their checksums, so a
+damaged `updateinfo` of the right size is found. Built as its own change before M6.
+
 **Author decided:** follow dnf by default, with flags for the settings. Claude proposed, and the author accepted, two
 exceptions: fewer retries than dnf, and reporting metadata that contradicts itself.

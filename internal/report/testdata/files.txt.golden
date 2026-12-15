@@ -7,6 +7,9 @@ METADATA MISSING (1)
 METADATA WRONG SIZE (1)
   repodata/group.xml.gz: expected 1000 bytes, found 7
 
+METADATA WRONG CHECKSUM (1)
+  repodata/prestodelta.xml.gz
+
 METADATA COULD NOT CHECK (1)
   403 Forbidden (1 file)
     repodata/updateinfo.xml.gz
@@ -15,4 +18,4 @@ METADATA SIZE UNKNOWN (1)
   the server sent no size (1 file)
     repodata/modules.xml.gz
 
-Checked 1 package: 1 ok; metadata files: 1 ok, 1 missing, 1 wrong size, 1 could not be checked, 1 size unknown
+Checked 1 package: 1 ok; metadata files: 1 ok, 1 missing, 1 wrong size, 1 wrong checksum, 1 could not be checked, 1 size unknown

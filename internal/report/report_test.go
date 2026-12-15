@@ -102,7 +102,7 @@ func TestGolden(t *testing.T) {
 	files := newReport(1)
 	addOK(files, 1)
 	for name, s := range map[string]check.Status{
-		"other": check.OK, "filelists": check.Missing, "group": check.SizeMismatch, "updateinfo": check.Error, "modules": check.SizeUnknown,
+		"other": check.OK, "filelists": check.Missing, "group": check.SizeMismatch, "updateinfo": check.Error, "modules": check.SizeUnknown, "prestodelta": check.ChecksumMismatch,
 	} {
 		files.AddFile(file(name, s))
 	}
@@ -168,6 +168,7 @@ func TestExitCode(t *testing.T) {
 		"size unknown is a note":    {packages: statuses{check.SizeUnknown}, files: statuses{check.SizeUnknown}, want: 0},
 		"file missing":              {packages: statuses{check.OK}, files: statuses{check.Missing}, want: 3},
 		"file wrong size":           {files: statuses{check.SizeMismatch}, want: 3},
+		"file wrong checksum":       {files: statuses{check.ChecksumMismatch}, want: 3},
 		"primary checksum":          {err: fmt.Errorf("x: %w", repo.ErrChecksumMismatch), want: 3},
 		"primary size":              {err: fmt.Errorf("x: %w", repo.ErrSizeMismatch), want: 3},
 		"primary malformed":         {err: fmt.Errorf("x: %w", repo.ErrMalformed), want: 3},

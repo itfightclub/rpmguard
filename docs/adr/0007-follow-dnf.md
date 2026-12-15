@@ -34,7 +34,8 @@ where dnf carries on. Differences can be set with flags.
 | `xml:base` on the primary | followed | followed for remote repositories | |
 | Package size differs from `Content-Length` | the download fails | wrong size (exit 5) | |
 | `<size>`, `<open-size>`, `packages="N"` in the metadata | ignored | **wrong ones are broken metadata (exit 3)** | `-strict=false` ignores them |
-| Files other than the primary | dnf 4 downloads `group_gz` (or else `group`), `modules`, `prestodelta` and `updateinfo` by default, or their `_zck` versions, others when needed | **all are checked** | `-strict=false` checks only those, and a wrong size is "could not check" |
+| Files other than the primary | dnf 4 downloads `group_gz` (or else `group`), `modules`, `prestodelta` and `updateinfo` by default, or their `_zck` versions, others when needed | **all are checked** | `-strict=false` checks only those |
+| Checksum of those default files | compared | compared: rpmguard downloads them, 1 to 4 MB in AlmaLinux 9 and EPEL (author's decision). A wrong one is broken metadata (exit 3) | |
 | Encoding | UTF-8, UTF-16, Latin-1 and more (libxml2 in Fedora's build) | UTF-8; others are "could not check" | |
 
 The strict checks stay on by default because dnf is silent about the worst case: a primary that declares 1,661 packages
@@ -44,8 +45,10 @@ and contains none is just an empty repository to it.
 
 Cases where dnf fails and rpmguard doesn't say so, or the other way round:
 
-- **A damaged `updateinfo`, `group`, `modules` or `prestodelta` with the right size.** dnf compares its checksum.
-  rpmguard only does that for the primary; for the others it would have to download them.
+- **A damaged `_zck` file, or a second `primary` entry, with the right size.** They are only checked for existence and
+  size. With `-strict=false`, another size is "could not check": the size in `repomd.xml` may be what's wrong.
+- Damaged files that dnf only downloads when needed, such as `filelists`, if the size is right. They are the largest
+  ones, so they are not downloaded.
 - A file named `.gz` that isn't compressed: libsolv reads it, rpmguard calls it broken.
 - One XML element over 16 MiB is "could not check": reading it could use gigabytes of memory.
 

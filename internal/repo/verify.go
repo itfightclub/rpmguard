@@ -76,6 +76,22 @@ func NewVerifyingReader(r io.Reader, sum Checksum) (io.Reader, error) {
 	return &verifyingReader{r: r, h: h, typ: t.name, want: sum.Value}, nil
 }
 
+// Verify reads r to the end, keeping nothing, and returns how many bytes it
+// had. The error is a *ChecksumMismatchError if they don't match c, and
+// ErrTooLarge if there are more than maxBytes.
+func (c Checksum) Verify(r io.Reader, maxBytes int64) (int64, error) {
+	vr, err := NewVerifyingReader(r, c)
+	if err != nil {
+		return 0, err
+	}
+	// One byte more than allowed, to see whether there is more.
+	n, err := io.Copy(io.Discard, io.LimitReader(vr, maxBytes+1))
+	if n > maxBytes {
+		return n, fmt.Errorf("more than %d bytes: %w", maxBytes, ErrTooLarge)
+	}
+	return n, err
+}
+
 type verifyingReader struct {
 	r    io.Reader
 	h    hash.Hash

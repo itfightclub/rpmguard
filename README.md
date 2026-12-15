@@ -16,8 +16,8 @@ fetching only headers or file stats.
 ## How it works
 
 1. Read `repodata/repomd.xml` and find the location of the **primary** metadata.
-2. Check that the other files it lists (`filelists`, `other`, `updateinfo` and so on) exist with the right size. They
-   are not downloaded.
+2. Check that the other files it lists (`filelists`, `other`, `updateinfo` and so on) exist with the right size. The
+   small ones dnf always uses are also downloaded, to compare their checksum.
 3. Fetch the primary metadata, check its size and checksum against `repomd.xml` before using it, then decompress
    it (gzip, xz, zstd or bzip2) and stream it, so large repositories are never held in memory all at once.
 4. For each package entry, check the file:
@@ -58,7 +58,7 @@ rpmguard -repo /srv/repos/myrepo -format json
 | `-concurrency` | `3` | Checks to run at the same time, at most 32 |
 | `-allow-high-concurrency` | off | Allow more than 32 (up to 1024). Only for servers you run yourself |
 | `-timeout` | `30s` | How long to wait for an answer to one request |
-| `-retries` | `1` | How often to repeat a package or file check after a timeout or server error, 0 to 10. `repomd.xml` and the primary are not retried |
+| `-retries` | `1` | How often to repeat a package or file check after a timeout or server error, 0 to 10. Metadata downloads are not retried |
 | `-max-redirects` | `6` | Redirects to follow for one request, 0 to 20 |
 | `-require-checksum` | off | Refuse primary metadata without a checksum in `repomd.xml`, or with only md5 |
 | `-strict` | on | `-strict=false` leaves out what dnf ignores, see below |
@@ -72,8 +72,9 @@ The defaults are deliberately gentle, because most mirrors are run by volunteers
 rpmguard follows dnf's rules, so a repository that dnf can't use is reported as an error: the same redirect limit and
 timeout, and the same checksum types. By default it also reports metadata that contradicts itself, such as a wrong
 size or package count, and missing files that dnf 4 only downloads when needed, such as `filelists`. Use
-`-strict=false` to leave those out. One gap: damaged metadata files other than the primary are only noticed if their
-size is wrong, because rpmguard doesn't download them. [ADR 0007](docs/adr/0007-follow-dnf.md) has the full comparison.
+`-strict=false` to leave those out. The primary and the small files dnf always
+downloads (`updateinfo`, `group`, `modules`, `prestodelta`) are downloaded and compared with their checksum. The others
+are only checked for existence and size. [ADR 0007](docs/adr/0007-follow-dnf.md) has the full comparison.
 
 ### Exit codes
 
@@ -120,7 +121,8 @@ field). Packages that are OK are only counted. Errors also go to stderr.
   "repo": "https://mirror.example.com/almalinux/9/BaseOS/x86_64/os/",
   "complete": true,
   "metadata": { "revision": "1765360000", "checksum": "ok", "checksum_type": "sha256", "packages": 1661,
-    "files": { "checked": 7, "ok": 7, "size_unknown": 0, "size_mismatch": 0, "missing": 0, "error": 0 },
+    "files": { "checked": 7, "ok": 7, "size_unknown": 0, "size_mismatch": 0, "missing": 0, "error": 0,
+      "checksum_mismatch": 0 },
     "problems": [] },
   "hosts": ["mirror.example.com:443"],
   "summary": { "checked": 1661, "ok": 1660, "size_unknown": 0, "size_mismatch": 1, "missing": 0, "error": 0 },

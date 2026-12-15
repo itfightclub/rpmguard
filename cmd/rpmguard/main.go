@@ -13,7 +13,6 @@ import (
 	"os"
 	"os/signal"
 	"path"
-	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -33,7 +32,7 @@ const (
 	// Caps on what a server can make us download or unpack. The largest
 	// public primaries are a few dozen MB compressed.
 	maxRepomd      = 10 << 20 // bytes
-	maxPrimary     = 1 << 30  // bytes, compressed
+	maxMetadata    = 1 << 30  // bytes, any other metadata file, compressed
 	maxOpenPrimary = 8 << 30  // bytes, decompressed
 
 	// metadataTimeout bounds one whole metadata download. -timeout only
@@ -111,7 +110,7 @@ func checkRepo(ctx context.Context, opt options, rep *report.Report, prog *progr
 			CheckRedirect: source.LimitRedirects(opt.maxRedirects),
 		},
 		UserAgent: userAgent,
-		MaxBytes:  maxPrimary,
+		MaxBytes:  maxMetadata,
 	})
 	if err != nil {
 		return err
@@ -147,7 +146,7 @@ func checkRepo(ctx context.Context, opt options, rep *report.Report, prog *progr
 
 	// The other files first: they are few, and worth reporting even if the
 	// primary turns out to be unusable.
-	if err := checkFiles(ctx, opt, repomd, checker, rep); err != nil {
+	if err := checkFiles(ctx, opt, src, repomd, checker, rep); err != nil {
 		return err
 	}
 	primary, err := loadPrimary(ctx, src, data, opt.strict, rep.Metadata)
@@ -183,25 +182,16 @@ func newTransport(opt options) *http.Transport {
 // loadPrimary downloads, verifies and parses the primary metadata, and
 // records in m how far it got.
 func loadPrimary(ctx context.Context, src source.Source, data repo.Data, strict bool, m *report.Metadata) (*repo.PrimaryFile, error) {
-	if data.Location.Base != "" {
-		h, ok := src.(*source.HTTPSource)
-		if !ok {
-			return nil, errors.New("a primary stored elsewhere (xml:base) can't be checked in a local repository")
-		}
-		base, err := source.ParseBase(data.Location.Base)
-		if err != nil {
-			return nil, err
-		}
-		elsewhere := *h
-		elsewhere.Base = base
-		src = &elsewhere
+	src, err := elsewhere(src, data.Location.Base)
+	if err != nil {
+		return nil, err
 	}
 	rc, err := src.Open(ctx, data.Location.Href)
 	if err != nil {
 		return nil, err
 	}
 	defer rc.Close()
-	spool, err := repo.Spool(repo.WithContext(ctx, rc), data, "", maxPrimary)
+	spool, err := repo.Spool(repo.WithContext(ctx, rc), data, "", maxMetadata)
 	if err != nil {
 		if errors.Is(err, repo.ErrChecksumMismatch) {
 			m.Checksum = report.ChecksumMismatch
@@ -220,8 +210,8 @@ func loadPrimary(ctx context.Context, src source.Source, data repo.Data, strict 
 }
 
 // readRepomd returns repomd.xml if it makes sense: the primary is listed,
-// its checksum (if any) is one we can check, every file has a location, and no
-// size is negative.
+// every checksum we compare is one we can check, every file has a location,
+// and no size is negative.
 func readRepomd(ctx context.Context, src source.Source, opt options) (repo.Repomd, error) {
 	rc, err := src.Open(ctx, repomdHref)
 	if err != nil {
@@ -276,68 +266,13 @@ func readRepomd(ctx context.Context, src source.Source, opt options) (repo.Repom
 		case d.Size < 0 || d.OpenSize < 0:
 			return repo.Repomd{}, fmt.Errorf("%s: %s: invalid size", repomdHref, d.Type)
 		}
+		if d.Checksum.Given() && verified(repomd, d.Type) {
+			if _, err := repo.NewVerifyingReader(nil, d.Checksum); err != nil {
+				return repo.Repomd{}, fmt.Errorf("%s: %s: %w", repomdHref, d.Type, err)
+			}
+		}
 	}
 	return repomd, nil
-}
-
-// dnfTypes are the files dnf 4 downloads by default (lrHandleInitBase in
-// libdnf). Without one of them, dnf fails.
-var dnfTypes = []string{"primary", "group_gz", "modules", "prestodelta", "updateinfo"}
-
-// usedByDnf reports whether dnf downloads the files of this type in repomd.
-// "group" only counts if there is no "group_gz". A "_zck" file replaces the
-// plain one if dnf is built with zchunk, so both are needed.
-func usedByDnf(repomd repo.Repomd, typ string) bool {
-	if typ == "group" {
-		return !slices.ContainsFunc(repomd.Data, func(d repo.Data) bool { return d.Type == "group_gz" })
-	}
-	return slices.Contains(dnfTypes, strings.TrimSuffix(typ, "_zck"))
-}
-
-var errOtherSize = errors.New("not the size in repomd.xml, so the checksum dnf compares can't be right either")
-
-// checkFiles checks that the files repomd.xml lists exist with the right
-// size, except the primary, which is downloaded anyway. -limit is only about
-// packages. Without opt.strict, only the files dnf downloads are checked,
-// and a wrong size only says that dnf may refuse the file.
-func checkFiles(ctx context.Context, opt options, repomd repo.Repomd, c check.Checker, rep *report.Report) error {
-	var files []repo.Package
-	primarySeen := false
-	for _, d := range repomd.Data {
-		if d.Type == "primary" && !primarySeen {
-			primarySeen = true // the one Primary returned; a second one is checked
-			continue
-		}
-		if !opt.strict && !usedByDnf(repomd, d.Type) {
-			continue
-		}
-		f := repo.Package{Name: d.Type, Path: d.Location.Href, Base: d.Location.Base, Size: d.Size, Checksum: d.Checksum.Value}
-		if f.Size == 0 {
-			f.Size = -1 // repomd gives none
-		}
-		files = append(files, f)
-	}
-	produce := func(visit func(repo.Package) error) error {
-		for _, f := range files {
-			if err := visit(f); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	return runChecks(ctx, opt, "metadata files", len(files), produce, c, func(r check.Result) {
-		if !opt.strict {
-			switch {
-			case r.Status == check.SizeMismatch && r.Package.Checksum != "":
-				// Either the size or the file is wrong. dnf only fails for
-				// the second, and telling them apart needs a download.
-				r.Status, r.Err = check.Error, errOtherSize
-			case r.Exists():
-				r.Status = check.OK
-			}
-		}
-		rep.AddFile(r)
-	})
 }
 
 var errLimit = errors.New("limit reached")

@@ -28,13 +28,16 @@ const (
 	SizeUnknown
 	// SizeMismatch: the file exists with a different size. A definite problem.
 	SizeMismatch
+	// ChecksumMismatch: the file exists, but its content is damaged. Only for
+	// metadata files: packages are not downloaded. A definite problem.
+	ChecksumMismatch
 	// Missing: the file definitely does not exist (404/410, fs.ErrNotExist).
 	Missing
 	// Error: the check could not be completed; Result.Err says why.
 	Error
 )
 
-var statusNames = [...]string{"unchecked", "ok", "size_unknown", "size_mismatch", "missing", "error"}
+var statusNames = [...]string{"unchecked", "ok", "size_unknown", "size_mismatch", "checksum_mismatch", "missing", "error"}
 
 func (s Status) String() string {
 	if s >= 0 && int(s) < len(statusNames) {
@@ -73,9 +76,9 @@ type Result struct {
 	Redirected bool // URL is not the one the metadata gives
 }
 
-// Exists reports whether the file was found, whatever its size.
+// Exists reports whether the file was found, whatever its size or content.
 func (r Result) Exists() bool {
-	return r.Status == OK || r.Status == SizeUnknown || r.Status == SizeMismatch
+	return r.Status == OK || r.Status == SizeUnknown || r.Status == SizeMismatch || r.Status == ChecksumMismatch
 }
 
 // Checker checks one package. Implementations must be safe for concurrent
