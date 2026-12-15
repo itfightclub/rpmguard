@@ -45,7 +45,7 @@ type Report struct {
 	Repo     string    // for display: no credentials or query
 	Metadata *Metadata // nil if repomd.xml could not be used
 	Limit    int       // -limit; 0 means all packages
-	Hosts    []string  // hosts contacted for packages; empty for a directory
+	Hosts    []string  // hosts contacted, except only for repomd.xml; empty for a directory
 
 	Interrupted bool  // stopped by a signal
 	Err         error // why the run could not start or finish

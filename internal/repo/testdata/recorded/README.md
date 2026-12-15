@@ -10,7 +10,8 @@ Public repository metadata, recorded on 2026-12-15, so the tests can read real f
 
 What is original and what isn't:
 
-- **`*-primary.xml.*`: cut down.** The first 15 packages, and up to 5 later ones with a `^` in the version. The entries
+- **`*-primary.xml.*`: cut down.** The first 15 packages, and up to 5 later ones with a `^` in the version,
+  leaving out any whose entry is over 32 KiB. The entries
   are copied byte for byte; `packages="N"` is corrected, and the file is compressed again with a Go library. The hash in
   the file name is still the original's.
 - **`repomd.xml`: original, except the primary's** checksums and sizes, which match the cut-down file. It also lists files

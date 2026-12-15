@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"path"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	"time"
@@ -23,8 +25,25 @@ import (
 	"github.com/itfightclub/rpmguard/internal/source"
 )
 
-// version is set at build time: go build -ldflags "-X main.version=0.1.0".
-var version = "dev"
+// version can be set at build time: go build -ldflags "-X main.version=0.1.0".
+var version = ""
+
+// currentVersion is version, or else what Go recorded in the program: the
+// release for "go install ...@v0.1.0", the commit for a build in a checkout.
+func currentVersion() string {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		info = &debug.BuildInfo{}
+	}
+	return chooseVersion(version, info.Main.Version)
+}
+
+func chooseVersion(set, recorded string) string {
+	if recorded == "(devel)" {
+		recorded = ""
+	}
+	return strings.TrimPrefix(cmp.Or(set, recorded, "dev"), "v")
+}
 
 const (
 	repomdHref = "repodata/repomd.xml"
@@ -36,7 +55,7 @@ const (
 	maxOpenPrimary = 8 << 30  // bytes, decompressed
 
 	// metadataTimeout bounds one whole metadata download. -timeout only
-	// bounds waiting for its answer to start.
+	// bounds waiting for its answer, and for more data.
 	metadataTimeout = 10 * time.Minute
 )
 
@@ -56,7 +75,7 @@ func main() {
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	opt, err := parseFlags(args, stdout, stderr)
 	switch {
-	case errors.Is(err, errHelp):
+	case errors.Is(err, errDone):
 		return report.ExitOK
 	case err != nil:
 		return report.ExitUsage // parseFlags has printed it
@@ -100,17 +119,19 @@ func settle(rep *report.Report, err error, interrupted bool) {
 // checkRepo reads repomd.xml, checks the files it lists, then the packages,
 // and records everything in rep. An error means the run did not finish.
 func checkRepo(ctx context.Context, opt options, rep *report.Report, prog *progress) error {
-	userAgent := "rpmguard/" + version + " (+https://github.com/itfightclub/rpmguard)"
+	userAgent := "rpmguard/" + currentVersion() + " (+https://github.com/itfightclub/rpmguard)"
 	transport := newTransport(opt)
 	defer transport.CloseIdleConnections()
 
+	downloads := &http.Client{
+		Transport: transport, Timeout: metadataTimeout,
+		CheckRedirect: source.LimitRedirects(opt.maxRedirects),
+	}
 	src, err := source.New(opt.repo, source.Options{
-		Client: &http.Client{
-			Transport: transport, Timeout: metadataTimeout,
-			CheckRedirect: source.LimitRedirects(opt.maxRedirects),
-		},
-		UserAgent: userAgent,
-		MaxBytes:  maxMetadata,
+		Client:      downloads,
+		UserAgent:   userAgent,
+		MaxBytes:    maxMetadata,
+		IdleTimeout: opt.timeout,
 	})
 	if err != nil {
 		return err
@@ -137,6 +158,9 @@ func checkRepo(ctx context.Context, opt options, rep *report.Report, prog *progr
 			Retries:      noneIfZero(opt.retries),
 		}
 		defer func() { rep.Hosts = h.Hosts() }()
+		// From here on downloads count against the same limits. repomd.xml
+		// was the first request, so there was nothing to limit yet.
+		downloads.Transport = h.Limited(transport)
 		checker = h
 	case source.DirSource:
 		checker = &check.LocalChecker{Root: s.Root}

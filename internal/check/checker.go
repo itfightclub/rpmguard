@@ -60,13 +60,14 @@ func (s Status) MarshalText() ([]byte, error) {
 
 // Result is the outcome for one package.
 //
-// Invariant: Err != nil exactly when Status is Error.
+// Invariant: Err != nil exactly when Status is Error or ChecksumMismatch.
 type Result struct {
 	Package repo.Package // what was checked; Package.Size is the expected size (-1 if unknown)
 	Status  Status
 	// Size is the size found, or -1 if none was: Missing, Error, and an HTTP
 	// SizeUnknown (no Content-Length). A local SizeUnknown has the real size,
 	// since there only the metadata's <size> is missing.
+	// For a SizeMismatch, -1 means more than expected: reading stopped there.
 	Size int64
 	Err  error
 

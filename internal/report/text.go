@@ -76,10 +76,16 @@ func (t *tally) list(b *bufio.Writer, title string, s check.Status) {
 	fmt.Fprintf(b, "\n%s (%d)\n", title, len(ps))
 	for _, p := range ps {
 		fmt.Fprintf(b, "  %s", Clean(p.Package.Path))
-		if s == check.SizeMismatch {
+		switch {
+		case s == check.SizeMismatch && p.Size < 0:
+			fmt.Fprintf(b, ": expected %d bytes, found more", p.Package.Size)
+		case s == check.SizeMismatch:
 			fmt.Fprintf(b, ": expected %d bytes, found %d", p.Package.Size, p.Size)
 		}
 		fmt.Fprintln(b)
+		if s == check.ChecksumMismatch && p.Err != nil {
+			fmt.Fprintf(b, "    %s\n", Clean(p.Err.Error()))
+		}
 		switch {
 		case p.Redirected:
 			fmt.Fprintf(b, "    redirected to %s\n", Clean(p.URL))

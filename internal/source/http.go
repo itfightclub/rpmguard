@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"time"
 )
 
 // HTTPSource fetches a repository's files with GET requests under Base.
@@ -15,6 +16,9 @@ type HTTPSource struct {
 	Client    *http.Client // required; its Timeout bounds each request
 	UserAgent string
 	MaxBytes  int64 // cap on any one response body; must be > 0
+
+	// IdleTimeout ends a body that sends no data for this long. 0 means never.
+	IdleTimeout time.Duration
 }
 
 // Open fetches href relative to Base.
@@ -42,6 +46,13 @@ func (h *HTTPSource) Open(ctx context.Context, href string) (io.ReadCloser, erro
 	}
 	target := u.String()
 
+	ctx, cancel := context.WithCancel(ctx)
+	opened := false
+	defer func() {
+		if !opened {
+			cancel() // otherwise closing the body does
+		}
+	}()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return nil, err
@@ -69,7 +80,8 @@ func (h *HTTPSource) Open(ctx context.Context, href string) (io.ReadCloser, erro
 		discard(resp.Body)
 		return nil, fmt.Errorf("GET %s: %d bytes, over the %d-byte limit: %w", target, resp.ContentLength, h.MaxBytes, ErrTooLarge)
 	}
-	return &limitedBody{rc: resp.Body, remaining: h.MaxBytes, what: "GET " + target}, nil
+	opened = true
+	return &limitedBody{rc: newIdleBody(resp.Body, h.IdleTimeout, cancel), remaining: h.MaxBytes, what: "GET " + target}, nil
 }
 
 func (h *HTTPSource) String() string {

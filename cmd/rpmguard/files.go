@@ -100,28 +100,52 @@ type fileChecker struct {
 func (c fileChecker) Check(ctx context.Context, f repo.Package) check.Result {
 	r := c.Checker.Check(ctx, f)
 	sum := repo.Checksum{Type: f.ChecksumType, Value: f.Checksum}
-	if r.Status != check.OK && r.Status != check.SizeUnknown || !verified(c.repomd, f.Name) || !sum.Given() {
+	if r.Status == check.Missing || r.Status == check.SizeMismatch || ctx.Err() != nil {
 		return r
 	}
+	if clashes(c.repomd, f.Name, sum) {
+		r.Status, r.Err = check.ChecksumMismatch, fmt.Errorf("two %s entries with different checksums: dnf compares one file with both", f.Name)
+		return r
+	}
+	if r.Status == check.Error || !verified(c.repomd, f.Name) || !sum.Given() {
+		return r
+	}
+	var mismatch *repo.ChecksumMismatchError
 	n, err := c.download(ctx, f, sum)
 	switch {
 	case err != nil && ctx.Err() != nil:
 		r.Status, r.Size, r.Err = check.Error, -1, ctx.Err() // not context.Cause: a signal's isn't Canceled
 	case errors.Is(err, source.ErrNotFound):
 		r.Status, r.Size = check.Missing, -1
-	case err != nil && !errors.Is(err, repo.ErrChecksumMismatch):
+	case errors.Is(err, repo.ErrTooLarge) && f.Size >= 0 && n > f.Size:
+		r.Status, r.Size = check.SizeMismatch, -1 // there may be much more
+	case err != nil && !errors.As(err, &mismatch):
 		r.Status, r.Size, r.Err = check.Error, -1, err
 	case f.Size >= 0 && n != f.Size:
 		r.Status, r.Size = check.SizeMismatch, n
 	case err != nil:
-		r.Status, r.Size = check.ChecksumMismatch, n
+		r.Status, r.Size, r.Err = check.ChecksumMismatch, n, mismatch
 	default:
 		r.Status, r.Size = check.OK, n
 	}
 	return r
 }
 
-// download reads f and returns its size, and an error if it doesn't match sum.
+// clashes reports whether sum, of an entry of this type, differs from the
+// first entry's. dnf keeps one path per type and compares that file with the
+// checksum of every entry, so it refuses the repository. Checksums of
+// different types can't be compared here and are let through.
+func clashes(repomd repo.Repomd, typ string, sum repo.Checksum) bool {
+	if typ != "primary" && !verified(repomd, typ) {
+		return false
+	}
+	i := slices.IndexFunc(repomd.Data, func(d repo.Data) bool { return d.Type == typ })
+	first := repomd.Data[i].Checksum
+	return first.Given() && sum.Given() && strings.EqualFold(first.Type, sum.Type) && first.Value != sum.Value
+}
+
+// download reads f, up to one byte more than its listed size, and returns the
+// bytes read, and an error if they don't match sum.
 func (c fileChecker) download(ctx context.Context, f repo.Package, sum repo.Checksum) (int64, error) {
 	src, err := elsewhere(c.src, f.Base)
 	if err != nil {
@@ -132,7 +156,11 @@ func (c fileChecker) download(ctx context.Context, f repo.Package, sum repo.Chec
 		return 0, err
 	}
 	defer rc.Close()
-	n, err := sum.Verify(repo.WithContext(ctx, rc), maxMetadata)
+	limit := int64(maxMetadata)
+	if f.Size >= 0 {
+		limit = min(limit, f.Size)
+	}
+	n, err := sum.Verify(repo.WithContext(ctx, rc), limit)
 	if err != nil {
 		err = fmt.Errorf("%s: %w", f.Path, err)
 	}

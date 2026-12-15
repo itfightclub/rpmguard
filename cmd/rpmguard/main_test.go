@@ -456,16 +456,21 @@ func TestInterrupted(t *testing.T) {
 	}
 }
 
-// -timeout bounds waiting for an answer, not downloading the metadata: a big
-// primary over a slow link takes longer than any one answer should.
+// -timeout bounds waiting for an answer or for more data, not a whole
+// download: a big primary over a slow link takes longer.
 func TestTimeout(t *testing.T) {
 	tr := testrepo.New(t)
 	tr.Publish(t, pkg("a", 1), pkg("slow", 1))
 	primary := testrepo.Metadata(t, pkg("a", 1), pkg("slow", 1))[testrepo.PrimaryPath]
 	tr.Handle(testrepo.PrimaryPath, func(w http.ResponseWriter, _ *http.Request) {
 		w.(http.Flusher).Flush()
-		time.Sleep(600 * time.Millisecond)
-		_, _ = w.Write(primary)
+		for i := range primary { // about 600 ms in all, but never silent for long
+			_, _ = w.Write(primary[i : i+1])
+			w.(http.Flusher).Flush()
+			if i < 12 {
+				time.Sleep(50 * time.Millisecond)
+			}
+		}
 	})
 	tr.Handle(pkg("slow", 1).Path, testrepo.Slow(10*time.Second, 1))
 	code, out, errOut := rpmguard(t.Context(), fast("-repo", tr.URL.String(), "-timeout", "300ms")...)
@@ -632,6 +637,7 @@ func TestLikeDnf(t *testing.T) {
 		{"wrong open-size, lenient", with("<open-size>", "<open-size>1"), []string{"-strict=false"}, 0, "Checked 1 package: 1 ok"},
 		{"filelists outside repodata", with(testrepo.OtherPath, "other/filelists"), nil, 3, "METADATA MISSING (1)"}, // dnf may never look
 		{"size not a number", with("<size>9<", "<size>big<"), nil, 2, "size"},
+		{"no filelists size, lenient", with("<size>9</size>", ""), []string{"-strict=false"}, 0, "Checked 1 package: 1 ok"},
 		{"size not a number, lenient", with("<size>9<", "<size>big<"), []string{"-strict=false"}, 0, "Checked 1 package: 1 ok"},
 		{"filelists without location, lenient", with(` href="`+testrepo.OtherPath+`"`, ""), []string{"-strict=false"}, 0, "Checked 1 package: 1 ok"},
 		{"primary outside repodata", with(`href="repodata/primary`, `href="meta/primary`), nil, 2, "repodata/"},
@@ -673,6 +679,8 @@ func TestLenientChecksDnfFiles(t *testing.T) {
 		{"group alone", []entry{{"group", gone}}, 3},
 		{"group is replaced by group_gz", []entry{{"group", gone}, {"group_gz", ok}}, 0},
 		{"zchunk", []entry{{"updateinfo", ok}, {"updateinfo_zck", gone}}, 3},
+		{"zchunk group is not used", []entry{{"group_zck", gone}}, 0},
+		{"zchunk without size", []entry{{"updateinfo_zck", testrepo.NoContentLength()}}, 0},
 		{"zchunk primary", []entry{{"primary_zck", gone}}, 3},
 		{"second primary", []entry{{"primary", gone}}, 3},
 		{"not used by dnf", []entry{{"filelists", gone}, {"other", gone}, {"primary_db", gone}}, 0},

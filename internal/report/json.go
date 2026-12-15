@@ -145,6 +145,9 @@ func (t *tally) jsonProblems() []jsonProblem {
 			Package: name, Path: p.Package.Path, URL: p.URL, Status: p.Status,
 			ExpectedSize: known(p.Package.Size), ActualSize: known(p.Size),
 		}
+		if p.Status == check.ChecksumMismatch && p.Err != nil {
+			j.Error = p.Err.Error()
+		}
 		if p.Status == check.Error {
 			j.Error = "no result from the checker (a bug in rpmguard)"
 			if p.Err != nil {

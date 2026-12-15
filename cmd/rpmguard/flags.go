@@ -41,13 +41,15 @@ type options struct {
 	strict          bool
 }
 
-var errHelp = errors.New("help requested")
+// errDone means the command line asked for something parseFlags has printed:
+// the help or the version.
+var errDone = errors.New("nothing left to do")
 
 // parseFlags reads the command line. Help goes to stdout and mistakes to
 // stderr, so stdout only ever has what was asked for.
 func parseFlags(args []string, stdout, stderr io.Writer) (options, error) {
 	opt := options{rate: check.DefaultRate}
-	var allowHigh bool
+	var allowHigh, showVersion bool
 	var out bytes.Buffer
 	fs := flag.NewFlagSet("rpmguard", flag.ContinueOnError)
 	fs.SetOutput(&out)
@@ -75,7 +77,7 @@ func parseFlags(args []string, stdout, stderr io.Writer) (options, error) {
 		opt.rate, err = parseRate(s)
 		return err
 	})
-	fs.DurationVar(&opt.timeout, "timeout", defaultTimeout, "how long to wait for an answer to one request")
+	fs.DurationVar(&opt.timeout, "timeout", defaultTimeout, "how long to wait for an answer to one request, or for more data in a download")
 	fs.IntVar(&opt.maxRedirects, "max-redirects", check.DefaultMaxRedirects, fmt.Sprintf("redirects to follow for one request, 0 to %d", maxMaxRedirects))
 	fs.IntVar(&opt.retries, "retries", check.DefaultRetries,
 		fmt.Sprintf("how often to repeat a package or file check after a timeout or server error, 0 to %d", maxRetries))
@@ -86,12 +88,17 @@ func parseFlags(args []string, stdout, stderr io.Writer) (options, error) {
 			"wrong sizes and package counts in the metadata, and files dnf doesn't download by\n"+
 			"default, such as filelists")
 	fs.IntVar(&opt.limit, "limit", 0, "check only the first `N` packages; 0 means all")
+	fs.BoolVar(&showVersion, "version", false, "print the version and exit")
 	fs.BoolVar(&opt.quiet, "quiet", false, "print only the summary line (text format) and no progress")
 
 	err := fs.Parse(args) // prints to out itself
 	if errors.Is(err, flag.ErrHelp) {
 		_, _ = stdout.Write(out.Bytes())
-		return opt, errHelp
+		return opt, errDone
+	}
+	if err == nil && showVersion {
+		_, _ = fmt.Fprintln(stdout, "rpmguard", currentVersion())
+		return opt, errDone
 	}
 	if err == nil {
 		if err = opt.validate(fs.Args(), allowHigh); err != nil {

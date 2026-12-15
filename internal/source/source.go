@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"time"
 )
 
 var (
@@ -45,6 +46,9 @@ type Options struct {
 	Client    *http.Client // required for http(s); set a Timeout
 	UserAgent string       // e.g. "rpmguard/0.1.0 (+https://github.com/itfightclub/rpmguard)"
 	MaxBytes  int64        // cap on any one response; must be > 0
+
+	// IdleTimeout ends a download that sends no data for this long. 0 means never.
+	IdleTimeout time.Duration
 }
 
 // New returns the Source for repo: an *HTTPSource for an http(s) URL, or a
@@ -128,7 +132,7 @@ func newURL(repo string, u *url.URL, opt Options) (Source, error) {
 		case u.RawQuery != "" || u.ForceQuery || u.Fragment != "":
 			return nil, fmt.Errorf("repository URL %q: a query or fragment is not supported", repo)
 		}
-		return &HTTPSource{Base: u, Client: opt.Client, UserAgent: opt.UserAgent, MaxBytes: opt.MaxBytes}, nil
+		return &HTTPSource{Base: u, Client: opt.Client, UserAgent: opt.UserAgent, MaxBytes: opt.MaxBytes, IdleTimeout: opt.IdleTimeout}, nil
 	default:
 		return nil, fmt.Errorf("repository %q: unsupported scheme %q (want http, https, file or a directory path)", repo, u.Scheme)
 	}
