@@ -39,7 +39,7 @@ func (c *LocalChecker) Check(ctx context.Context, pkg repo.Package) Result {
 		return fail(err)
 	}
 	if pkg.Base != "" {
-		return fail(fmt.Errorf("location has xml:base %q: a package stored elsewhere can't be checked in a local repository", pkg.Base))
+		return fail(badBase(pkg.Base, "a package stored elsewhere can't be checked in a local repository"))
 	}
 	u, err := source.ParseHref(pkg.Path)
 	if err != nil {
@@ -64,7 +64,10 @@ func (c *LocalChecker) Check(ctx context.Context, pkg repo.Package) Result {
 	case err != nil:
 		return fail(err)
 	case !fi.Mode().IsRegular():
-		return fail(fmt.Errorf("%s: not a regular file (%s)", pkg.Path, fi.Mode().Type()))
+		return fail(&causeError{
+			cause: "not a regular file",
+			err:   fmt.Errorf("%s: not a regular file (%s)", pkg.Path, fi.Mode().Type()),
+		})
 	}
 
 	res.Size = fi.Size()

@@ -227,7 +227,7 @@ func TestRunHTTP(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 	if counts[OK] != 29 || counts[SizeMismatch] != 1 || counts[Missing] != 1 || len(counts) != 3 {
-		t.Errorf("counts = %v, want 29 ok, 1 size-mismatch, 1 missing", counts)
+		t.Errorf("counts = %v, want 29 ok, 1 size_mismatch, 1 missing", counts)
 	}
 }
 

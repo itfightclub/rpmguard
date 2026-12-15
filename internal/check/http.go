@@ -5,11 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -86,17 +89,19 @@ func (c *HTTPChecker) Check(ctx context.Context, pkg repo.Package) Result {
 	}
 
 	for attempt := 0; ; attempt++ {
-		resp, failed, err := c.follow(ctx, target) //nolint:bodyclose // head closes every body before returning
+		resp, last, err := c.follow(ctx, target) //nolint:bodyclose // head closes every body before returning
+		res.URL, res.Redirected = last.Redacted(), last.String() != target.String()
 		if ctx.Err() != nil {
 			// Cancelled (Ctrl-C, or the run ended): not the host's fault, no retry.
-			return fail(fmt.Errorf("HEAD %s: %w", target, context.Cause(ctx)))
+			// ctx.Err(), not context.Cause: a signal's cause isn't Canceled.
+			return fail(fmt.Errorf("HEAD %s: %w", target, ctx.Err()))
 		}
 		var retry time.Duration // how long to wait before the one retry; -1 for none
 		if err != nil {
 			if errors.Is(err, ErrHostStopped) || errors.Is(err, errBadRedirect) {
 				return fail(err) // not this host's failure
 			}
-			c.hosts.bucket(failed).failure()
+			c.hosts.bucket(last).failure()
 			if !isTimeout(err) || attempt > 0 {
 				return fail(err)
 			}
@@ -134,12 +139,17 @@ func (c *HTTPChecker) Check(ctx context.Context, pkg repo.Package) Result {
 // hops, no usable Location, another scheme), not a failure of the host.
 var errBadRedirect = errors.New("bad redirect")
 
+func badRedirect(format string, args ...any) error {
+	return &causeError{cause: errBadRedirect.Error(), err: fmt.Errorf(format, args...)}
+}
+
 // follow sends HEAD for target and follows redirects (301, 302, 303, 307,
 // 308) itself, up to maxRedirects hops, to any http(s) host. Each hop is its
 // own request: it waits for its host's token outside the client timeout,
 // gets the full Client.Timeout, and a host that answers with a redirect is
-// credited with a success. On error, failed is the URL whose host failed.
-func (c *HTTPChecker) follow(ctx context.Context, target *url.URL) (resp *http.Response, failed *url.URL, err error) {
+// credited with a success. last is the final URL: the one that answered, or
+// on error the one that failed.
+func (c *HTTPChecker) follow(ctx context.Context, target *url.URL) (resp *http.Response, last *url.URL, err error) {
 	u := target
 	for hop := 0; ; hop++ {
 		resp, err := c.head(ctx, u)
@@ -155,11 +165,11 @@ func (c *HTTPChecker) follow(ctx context.Context, target *url.URL) (resp *http.R
 		next, lerr := resp.Location()
 		switch {
 		case lerr != nil:
-			return nil, u, fmt.Errorf("HEAD %s: %w: %s without a usable Location", u, errBadRedirect, resp.Status)
+			return nil, u, badRedirect("HEAD %s: %w: %s without a usable Location", u.Redacted(), errBadRedirect, resp.Status)
 		case next.Scheme != "http" && next.Scheme != "https":
-			return nil, u, fmt.Errorf("HEAD %s: %w to %s: only http and https are followed", u, errBadRedirect, next.Redacted())
+			return nil, u, badRedirect("HEAD %s: %w to %s: only http and https are followed", u.Redacted(), errBadRedirect, next.Redacted())
 		case hop == maxRedirects:
-			return nil, u, fmt.Errorf("HEAD %s: %w: stopped after %d redirects", target, errBadRedirect, maxRedirects)
+			return nil, u, badRedirect("HEAD %s: %w: stopped after %d redirects", target, errBadRedirect, maxRedirects)
 		}
 		c.hosts.bucket(u).success() // it answered, sensibly
 		u = next
@@ -178,7 +188,11 @@ func (c *HTTPChecker) head(ctx context.Context, target *url.URL) (*http.Response
 	}
 	req.Header.Set("Accept-Encoding", "identity")
 	if err := c.hosts.bucket(target).wait(ctx, c.clock); err != nil {
-		return nil, fmt.Errorf("HEAD %s: %w", target, err)
+		err = fmt.Errorf("HEAD %s: %w", target.Redacted(), err)
+		if errors.Is(err, ErrHostStopped) {
+			err = &causeError{cause: "host " + target.Host + " stopped responding", err: err}
+		}
+		return nil, err
 	}
 	client := *c.Client // copy: don't change the caller's client
 	client.CheckRedirect = func(*http.Request, []*http.Request) error {
@@ -219,7 +233,20 @@ func (c *HTTPChecker) classify(res Result, resp *http.Response) Result {
 }
 
 func statusError(resp *http.Response) error {
-	return fmt.Errorf("HEAD %s: unexpected status %s", resp.Request.URL, resp.Status)
+	return &causeError{
+		// Our own text for the code: the server's could differ per answer.
+		cause: strings.TrimSpace(fmt.Sprintf("%d %s", resp.StatusCode, http.StatusText(resp.StatusCode))),
+		err:   fmt.Errorf("HEAD %s: unexpected status %s", resp.Request.URL.Redacted(), resp.Status),
+	}
+}
+
+// Hosts lists every host:port a request was meant for so far, sorted,
+// including hosts that only redirected elsewhere.
+func (c *HTTPChecker) Hosts() []string {
+	c.init()
+	c.hosts.mu.Lock()
+	defer c.hosts.mu.Unlock()
+	return slices.Sorted(maps.Keys(c.hosts.m))
 }
 
 // retryAfter reads Retry-After (seconds or an HTTP date), capped at
@@ -262,7 +289,7 @@ func (c *HTTPChecker) target(pkg repo.Package) (*url.URL, error) {
 	if pkg.Base != "" {
 		b, err := url.Parse(pkg.Base)
 		if err != nil || (b.Scheme != "http" && b.Scheme != "https") || b.Host == "" || b.User != nil {
-			return nil, fmt.Errorf("location has xml:base %q: want an absolute http or https URL without credentials", pkg.Base)
+			return nil, badBase(pkg.Base, "want an absolute http or https URL without credentials")
 		}
 		base = b
 	}

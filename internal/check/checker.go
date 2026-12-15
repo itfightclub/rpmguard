@@ -34,13 +34,25 @@ const (
 	Error
 )
 
-var statusNames = [...]string{"unchecked", "ok", "size-unknown", "size-mismatch", "missing", "error"}
+var statusNames = [...]string{"unchecked", "ok", "size_unknown", "size_mismatch", "missing", "error"}
 
 func (s Status) String() string {
 	if s >= 0 && int(s) < len(statusNames) {
 		return statusNames[s]
 	}
 	return fmt.Sprintf("Status(%d)", int(s))
+}
+
+// MarshalText gives the string used in JSON reports, which is an interface
+// (ADR 0005). Unchecked is reported as Error.
+func (s Status) MarshalText() ([]byte, error) {
+	if s < Unchecked || s > Error {
+		return nil, fmt.Errorf("invalid status %d", int(s))
+	}
+	if s == Unchecked {
+		s = Error
+	}
+	return []byte(s.String()), nil
 }
 
 // Result is the outcome for one package.
@@ -54,6 +66,11 @@ type Result struct {
 	// since there only the metadata's <size> is missing.
 	Size int64
 	Err  error
+
+	// URL is the one checked last: after redirects, without any password.
+	// Empty for local checks and for a location that can't be requested.
+	URL        string
+	Redirected bool // URL is not the one the metadata gives
 }
 
 // Exists reports whether the file was found, whatever its size.
