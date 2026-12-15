@@ -35,6 +35,16 @@ Process exit code:
 
 If a run has both definite problems and errors, it exits 1: definite problems take priority.
 
+Settled in M5:
+
+- **Interrupted** (Ctrl-C, SIGTERM): a partial report; exit 1 if a definite problem was already found, else 3.
+  Checks cut off by the signal are not counted as checked. A second Ctrl-C ends the program at once.
+- **Metadata that contradicts itself** (`<checksum>`, `<size>` or `<open-size>` in repomd.xml) is definite: exit 1.
+  Metadata that can't be fetched or parsed is exit 2, including a primary that repomd.xml names but the server
+  doesn't have (404).
+- **The report can't be written** (stdout closed, disk full): exit 2, unless the run would exit 1.
+- If fewer packages were checked than listed and nobody interrupted, that is an error, never a smaller success.
+
 ## Consequences
 
 - `rpmguard ... || alert` works; scripts can treat 3 as "retry later" rather than "page someone".

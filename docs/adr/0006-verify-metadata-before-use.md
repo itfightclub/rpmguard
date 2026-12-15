@@ -34,8 +34,10 @@ Windows doesn't allow that, so there `Close` removes it; every error path closes
 - The file is read twice, once from the network and once from local disk; negligible next to the HEAD requests.
 - A bad primary stops the run before any package request is made.
 - `<open-checksum>` is decoded but not checked: decompression of verified bytes is deterministic, so it would only
-  catch a decompressor bug. Not yet done: the run should also require the decompressed size to equal `<open-size>`
-  (at present it is only a cap).
+  catch a decompressor bug.
+- **The whole primary is parsed once before the first package request** (`repo.LoadPrimary`, M5), without acting on
+  it. A malformed entry at the end, or a decompressed size other than `<open-size>`, is then found up front, not
+  after an hour of requests. It also gives the package count. It costs about 2 s of CPU for EPEL 9.
 
 - **Redirects** (M2 review): `HTTPSource` follows the HTTP client's redirect policy, including to other hosts,
   which mirror redirectors rely on. The "stays under the base URL" check therefore covers the first request only.

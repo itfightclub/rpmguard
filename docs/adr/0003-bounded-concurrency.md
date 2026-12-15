@@ -61,7 +61,11 @@ Behaviour:
   a success or failure for its own host. A redirect loop or a non-http(s) target is `Error` but not a host
   failure (M4 review: with Go's built-in following, a healthy redirector could be stopped).
 - Cancellation is never retried and never counts as a failure.
-- The ceiling of 32 workers and `-allow-high-concurrency` are CLI flags, so they arrive with the CLI in M5.
+- The CLI (M5) enforces the ceiling of 32 and refuses `-rate 0` and `-rate inf`; only the word `unlimited` turns the
+  limit off.
+- `-timeout` bounds connecting and waiting for an answer. Downloading the metadata itself may take up to 10 minutes,
+  since a large primary on a slow link takes longer than any one answer should. Metadata requests (two per run) are
+  outside the rate limiter.
 
 ## Consequences
 

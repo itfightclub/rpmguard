@@ -3,9 +3,8 @@
 RPMGuard checks RPM repository metadata and package files for availability and basic validity, using HTTP HEAD requests
 for remote repositories or direct filesystem checks for local repositories—without downloading the RPMs.
 
-> **Status: early development.** The project structure and core types are in place, but most functionality is not
-> yet implemented. The CLI currently exits with `rpmguard: not implemented`. Everything below describes the intended
-> design.
+> **Status: early development**, no release yet. The checks, reports and command line below work; integration tests
+> against public mirrors and the v0.1 release are still to come ([plan](docs/PLAN.md)).
 
 ## Why
 
@@ -32,39 +31,108 @@ error, a timeout, permission denied, and so on), so a failed check is never repo
 Package checksums are not verified in v0.1, because that needs the full file and some metadata leaves them out.
 The metadata's own checksum is verified.
 
-## Usage (planned)
+## Usage
 
 ```sh
-# Remote repository
-rpmguard -repo https://mirror.example.com/rocky/9/BaseOS/x86_64/os/
+go install github.com/itfightclub/rpmguard/cmd/rpmguard@latest
+
+# Remote repository: the URL of the directory that contains repodata/
+rpmguard -repo https://repo.almalinux.org/almalinux/9/BaseOS/x86_64/os/
+
+# A quick look at the first 25 packages
+rpmguard -repo https://repo.almalinux.org/almalinux/9/BaseOS/x86_64/os/ -limit 25
 
 # Local repository, JSON output
 rpmguard -repo /srv/repos/myrepo -format json
 ```
 
-| Flag      | Default | Description                         |
-| --------- | ------- | ----------------------------------- |
-| `-repo`   | —       | Repository URL or local directory   |
-| `-format` | `text`  | Output format: `text` or `json`     |
+| Flag | Default | Description |
+| --- | --- | --- |
+| `-repo` | (required) | Repository URL (`http`, `https`, `file`) or local directory. Credentials in the URL are refused |
+| `-format` | `text` | `text` or `json` |
+| `-limit` | `0` | Check only the first N packages; 0 means all |
+| `-quiet` | off | Print only the summary line (text format), and no progress |
+| `-rate` | `10` | Most requests per second to any one host, or `unlimited` |
+| `-concurrency` | `3` | Checks to run at the same time, at most 32 |
+| `-allow-high-concurrency` | off | Allow more than 32. Only for servers you run yourself |
+| `-timeout` | `15s` | How long to wait for an answer to one request |
+
+The defaults are deliberately gentle, because most mirrors are run by volunteers
+([ADR 0003](docs/adr/0003-bounded-concurrency.md)). At 10 requests per second, AlmaLinux 9 BaseOS takes about
+3 minutes and EPEL 9 about 40. rpmguard slows down when a server asks it to, and stops calling one that keeps failing.
+
+### Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Everything checked and OK |
+| 1 | Definite problems: a missing package, a wrong size, or metadata that doesn't match its own checksum or size |
+| 2 | Wrong usage, or the run could not start or finish (e.g. `repomd.xml` unreachable) |
+| 3 | No definite problems, but some packages could not be checked, or the run was interrupted |
+
+Definite problems win: a run that finds a missing package exits 1 even if other checks failed or you pressed Ctrl-C.
+
+### Output
+
+The text report lists missing and wrong-size packages in full. Packages that could not be checked are grouped by
+cause, with three examples each:
+
+```text
+Repository: https://mirror.example.com/almalinux/9/BaseOS/x86_64/os/
+Metadata:   revision 1765360000, checksum OK (sha256)
+
+MISSING (1)
+  Packages/bash-5.1.8-9.el9.x86_64.rpm
+
+WRONG SIZE (1)
+  Packages/curl-7.76.1-31.el9.x86_64.rpm: expected 300421 bytes, found 1024
+
+Checked 1661 packages: 1659 ok, 1 missing, 1 wrong size
+```
+
+`-format json` prints one document with every problem, also when the run could not start (then with an `error`
+field). Packages that are OK are only counted. Errors also go to stderr.
+
+```json
+{
+  "schema_version": 1,
+  "repo": "https://mirror.example.com/almalinux/9/BaseOS/x86_64/os/",
+  "complete": true,
+  "metadata": { "revision": "1765360000", "checksum": "ok", "checksum_type": "sha256", "packages": 1661 },
+  "hosts": ["mirror.example.com:443"],
+  "summary": { "checked": 1661, "ok": 1660, "size_unknown": 0, "size_mismatch": 1, "missing": 0, "error": 0 },
+  "problems": [
+    {
+      "package": "curl-7.76.1-31.el9.x86_64",
+      "path": "Packages/curl-7.76.1-31.el9.x86_64.rpm",
+      "url": "https://mirror.example.com/almalinux/9/BaseOS/x86_64/os/Packages/curl-7.76.1-31.el9.x86_64.rpm",
+      "status": "size_mismatch",
+      "expected_size": 300421,
+      "actual_size": 1024
+    }
+  ],
+  "exit_code": 1
+}
+```
+
+`complete` is `false` if the run was interrupted or stopped by an error. With `-limit` it stays `true`: compare
+`summary.checked` with `metadata.packages`. New fields may be added; anything else raises `schema_version`.
 
 ## Project layout
 
 ```text
-cmd/rpmguard/        CLI entry point: parses flags, picks a checker, runs the checks, prints the report
-internal/repo/       Metadata parsing
-  repomd.go            reads repodata/repomd.xml to find the primary metadata
-  primary.go           streams package entries from primary metadata through a visit callback
-  types.go             Package type (path, size, optional checksum)
-internal/check/      Package availability checks
-  checker.go           Checker interface and Result type
-  http.go              HTTPChecker: HEAD requests against a base URL (takes an injected *http.Client)
-  local.go             LocalChecker: filesystem checks under a root directory
-internal/report/     Output formatting (text, JSON)
+cmd/rpmguard/        CLI: flags, wiring, progress line
+internal/repo/       repomd.xml and primary metadata: verify, decompress, stream the packages
+internal/source/     opens metadata files over HTTP or from a directory; checks every path
+internal/check/      package checks: HTTP HEAD or stat, rate limits, backoff, worker pool
+internal/report/     text and JSON reports, exit codes
+internal/testrepo/   fake repositories for tests
+internal/golden/     golden-file helper for tests
 ```
 
 ## Development
 
-The repository includes a dev container (`.devcontainer/`) based on the official `golang:1.26.0` image, with the
+The repository includes a dev container (`.devcontainer/`) based on the official `golang:1.27.5` image, with the
 Go and Code Spell Checker extensions for VS Code. Open the folder in VS Code and choose **Reopen in Container**.
 Docker and Podman both work.
 
@@ -74,6 +142,8 @@ Build and test from the repository root:
 go build ./...
 go vet ./...
 go test ./...
+# after an intended change to the output, rewrite the golden files and review the diff
+go test ./internal/report ./cmd/rpmguard -update
 ```
 
 Contribution guidelines:

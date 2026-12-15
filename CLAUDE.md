@@ -6,21 +6,11 @@ See [README.md](README.md) for the user-facing design, [docs/PLAN.md](docs/PLAN.
 milestones, and [docs/adr/](docs/adr/) for decisions. The project is also a public record of AI-assisted development:
 [docs/AI-WORKFLOW.md](docs/AI-WORKFLOW.md) logs each milestone honestly, mistakes included.
 
-## Status: partly implemented (M0-M4 done; M5 next: reports, exit codes, CLI)
+## Status: M0-M5 done; M6 next (integration tests, recorded fixtures, v0.1 release notes)
 
-Working and tested: `repo.ReadRepomd` / `Repomd.Primary`; `repo.ReadPackages` (streams `<package>` entries into
-`repo.Package` with name, EVR, arch, path, `xml:base`, size (-1 if unknown) and optional checksum);
-`repo.Spool` (temp file, exact size + checksum), `repo.NewVerifyingReader`, `repo.Decompress` (gz/xz/zst, output
-and decoder-window caps); `source.New`, `DirSource`, `HTTPSource`; `check.LocalChecker`, `check.HTTPChecker`
-(HEAD, per-host rate limit, 429/503 backoff, one retry, circuit breaker), `check.Run` (bounded worker pool) and
-the `check.Status` / `check.Result` types. Nothing wires them together into the CLI yet. Still stubs:
-
-- `cmd/rpmguard/main.go` declares the `-repo` and `-format` flags, then prints `rpmguard: not implemented` and exits 2.
-- `internal/report/{text,json}.go` contain only `package report`.
-
-The comments in the stubs are the author's TODO notes and describe the intended design. Read them before
-implementing a piece, and replace them once the code is written. This looks like a learning project, so keep
-changes small and explain non-obvious Go idioms when asked.
+The CLI works end to end: `cmd/rpmguard` (`run` in main.go, flags.go, progress.go) wires `source` -> `repo.LoadPrimary`
+-> `check.Run` -> `report.Report`. This looks like a learning project, so keep changes small and explain non-obvious Go
+idioms when asked.
 
 ## Commands
 
@@ -31,10 +21,10 @@ golangci-lint run ./...                          # config: .golangci.yml (v2)
 golangci-lint fmt                                # gofmt + goimports
 go test -race ./...
 go test ./internal/repo -run TestReadRepomd -v   # single test
+go test ./internal/report ./cmd/rpmguard -update # regenerate golden files, then review the diff
 # planned, not yet available:
-# go test ./... -update                          # regenerate golden files (M5), then review the diff
 # RPMGUARD_INTEGRATION=1 go test -tags integration ./...   # opt-in, public mirrors (M6)
-go run ./cmd/rpmguard -repo <url-or-dir> [-format text|json]
+go run ./cmd/rpmguard -repo <url-or-dir> [-format text|json] [-limit N]
 ```
 
 Module `github.com/itfightclub/rpmguard`, `go 1.26.0` in go.mod. The dev container and CI use Go 1.27.5 and
@@ -82,16 +72,17 @@ internal/repo     repomd.xml; Spool (verify size + checksum into a temp file); D
 internal/source   open metadata files: DirSource (os.OpenInRoot) or HTTPSource (GET, raw bytes); New picks one
 internal/check    Checker.Check(ctx, repo.Package) Result; Status; HTTPChecker (HEAD) and LocalChecker (os.Root stat);
                   limit.go (per-host token bucket, backoff, breaker; fake clock in tests); Run (worker pool)
-internal/testrepo test-only fake repository server (httptest), faults per path
-internal/report   text and JSON output
+internal/testrepo test-only fake repository server (httptest) or directory, with metadata; faults per path
+internal/report   Report: collects results; Text, JSON, ExitCode
+internal/golden   test-only golden-file helper (-update)
 ```
 
 Every href from metadata goes through `source`'s check (relative, stays inside the root) before any file or
 request; 404/410 and `fs.ErrNotExist` wrap `source.ErrNotFound`, anything else is "could not fetch".
 
-Intended flow: read `repodata/repomd.xml` -> `Primary().Location.Href` (relative to repo root; `.xml.gz`, `.xml.xz`
+Flow: read `repodata/repomd.xml` -> `Primary().Location.Href` (relative to repo root; `.xml.gz`, `.xml.xz`
 or `.xml.zst` in real repos) -> spool it to a temp file and verify its size and checksum (ADR 0006), then decompress ->
-`ReadPackages(r, visit)` -> bounded worker pool calls `Checker.Check` per package -> report.
+parse once as a dry run (`repo.LoadPrimary`) -> `PrimaryFile.Packages(visit)` -> bounded worker pool calls `Checker.Check` per package -> report.
 
 ## Design rules (from the author)
 
@@ -112,7 +103,7 @@ or `.xml.zst` in real repos) -> spool it to a temp file and verify its size and 
   32 without `-allow-high-concurrency`), honour 429/`Retry-After`, stop calling a host after 20 consecutive
   failures. Never make a default more aggressive without asking.
 - **Exit codes are an interface:** 0 OK, 1 definite problems, 2 usage/could not start, 3 some packages could not be
-  checked (ADR 0004; the README gets the table in M5). Don't change them without asking.
+  checked (ADR 0004; table in the README). Don't change them without asking.
 
 ## Metadata notes
 
@@ -131,8 +122,7 @@ or `.xml.zst` in real repos) -> spool it to a temp file and verify its size and 
   `internal/repo/testdata/repomd.xml`). Add small `primary.xml` fixtures for parser tests; tiny inline XML strings
   are fine for edge cases (see `TestPrimaryMissing`).
 - Tests use `t.Fatal` for setup failures and `t.Errorf` for field comparisons, in the form `got = %q, want %q`.
-- Planned (M5/M6): golden files (`testdata/*.golden`) for report and CLI output, regenerated with `-update`; recorded
-  fixtures from real public repos in `internal/repo/testdata/recorded/` with a README noting source URL and date.
+- Golden files (`testdata/*.golden`) pin report and CLI output. Planned (M6): recorded fixtures from real public repos in `internal/repo/testdata/recorded/` with a README noting source URL and date.
 
 ## Repo housekeeping
 

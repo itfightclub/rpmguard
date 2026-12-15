@@ -37,7 +37,7 @@ func (p *progress) update(checked, total, problems int) {
 		return
 	}
 	// The numbers only grow, so a new line always covers the old one.
-	line := fmt.Sprintf("checked %d of %d, %d problems", checked, total, problems)
+	line := fmt.Sprintf("checked %d of %d, problems: %d", checked, total, problems)
 	fmt.Fprint(p.w, "\r"+line)
 	p.last, p.len = now, len(line)
 }
