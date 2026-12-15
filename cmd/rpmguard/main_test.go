@@ -257,6 +257,7 @@ func TestOtherMetadataFiles(t *testing.T) {
 		want     string
 	}{
 		"same as primary": {testrepo.OtherPath, testrepo.PrimaryPath, 3, "METADATA WRONG SIZE (1)"},
+		"second primary":  {`type="filelists"`, `type="primary" x=""`, 3, "METADATA MISSING (1)"},
 		"no size":         {"<size>9</size>", "", 0, "the metadata gives no size (1 file)"},
 		"xml:base":        {`<location href="` + testrepo.OtherPath, `<location xml:base="` + elsewhere.URL.String() + `" href="` + testrepo.OtherPath, 0, "1 ok"},
 	} {
@@ -267,7 +268,7 @@ func TestOtherMetadataFiles(t *testing.T) {
 			t.Fatalf("%s: repomd.xml has no %q", name, tc.old)
 		}
 		tr.Handle(testrepo.RepomdPath, testrepo.Content([]byte(strings.Replace(repomd, tc.old, tc.new, 1))))
-		if name == "xml:base" {
+		if name == "xml:base" || name == "second primary" {
 			tr.Handle(testrepo.OtherPath, testrepo.Status(http.StatusNotFound))
 		}
 		code, out, errOut := rpmguard(t.Context(), fast("-repo", tr.URL.String())...)
