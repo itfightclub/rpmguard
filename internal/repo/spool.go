@@ -51,8 +51,9 @@ func (s *SpooledFile) Close() error {
 
 // Spool copies r, the metadata file described by d, into a temporary file in
 // dir (os.TempDir() if dir is ""), and checks it against d before returning
-// it: exactly d.Size bytes, and matching d.Checksum. Nothing read from the
-// result is unverified (ADR 0006).
+// it: exactly d.Size bytes, and matching d.Checksum, as far as repomd gives
+// them (ADR 0006). Without a checksum the content is accepted as it is, as
+// dnf does; see Checksum.Given.
 //
 // maxBytes caps what is read. It must be > 0; d.Size above it is refused up
 // front, and if repomd gave no size (d.Size == 0) more than maxBytes is
@@ -72,9 +73,12 @@ func Spool(r io.Reader, d Data, dir string, maxBytes int64) (*SpooledFile, error
 	case d.Size > maxBytes:
 		return nil, fmt.Errorf("spool %s: repomd says %d bytes, over the %d-byte limit: %w", href, d.Size, maxBytes, ErrTooLarge)
 	}
-	vr, err := NewVerifyingReader(r, d.Checksum)
-	if err != nil {
-		return nil, fmt.Errorf("spool %s: %w", href, err)
+	vr := r
+	if d.Checksum.Given() {
+		var err error
+		if vr, err = NewVerifyingReader(r, d.Checksum); err != nil {
+			return nil, fmt.Errorf("spool %s: %w", href, err)
+		}
 	}
 
 	f, err := os.CreateTemp(dir, "rpmguard-metadata-*")

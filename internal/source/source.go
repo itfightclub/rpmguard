@@ -294,3 +294,13 @@ func CleanError(err error) error {
 	}
 	return &clean
 }
+
+// ParseBase reads an xml:base attribute: an absolute http or https URL that
+// replaces the repository root for one file.
+func ParseBase(base string) (*url.URL, error) {
+	u, err := url.Parse(base)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+		return nil, fmt.Errorf("location has xml:base %q: want an absolute http or https URL without credentials", Display(base))
+	}
+	return u, nil
+}

@@ -17,8 +17,8 @@ Verify first, then use:
 
 1. Copy the compressed primary into a temporary file (`repo.Spool`), reading at most repomd's `<size>` (plus one
    byte, to detect more), and never more than a hard cap.
-2. Require exactly `<size>` bytes and a matching `<checksum>` (sha1/"sha", sha224, sha256, sha384, sha512; md5 is
-   refused as too weak). A mismatch is a definite problem (exit 3); a read or disk error means "could not check"
+2. Require exactly `<size>` bytes and a matching `<checksum>` (sha1/"sha", sha224, sha256, sha384, sha512, md5; since
+   ADR 0007 a missing checksum is accepted too, unless `-require-checksum` is given). A mismatch is a definite problem (exit 3); a read or disk error means "could not check"
    and is reported as such.
 3. Only then decompress (limit: `<open-size>` when given) and parse.
 

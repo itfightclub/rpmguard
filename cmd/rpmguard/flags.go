@@ -15,12 +15,14 @@ import (
 	"github.com/itfightclub/rpmguard/internal/source"
 )
 
-// Defaults and ceiling from ADR 0003. Don't make them more aggressive.
+// Defaults and ceilings from ADR 0003 and 0007. Don't make them more aggressive.
 const (
 	defaultConcurrency = 3 // the same as dnf's max_parallel_downloads
 	maxConcurrency     = 32
-	hardMaxConcurrency = 1024 // even with -allow-high-concurrency
-	defaultTimeout     = 15 * time.Second
+	hardMaxConcurrency = 1024             // even with -allow-high-concurrency
+	defaultTimeout     = 30 * time.Second // the same as dnf's timeout
+	maxMaxRedirects    = 20
+	maxRetries         = 10   // dnf's default
 	minRate            = 0.01 // check.HTTPChecker refuses lower ones
 )
 
@@ -32,6 +34,11 @@ type options struct {
 	timeout     time.Duration
 	limit       int
 	quiet       bool
+
+	maxRedirects    int
+	retries         int
+	requireChecksum bool
+	strict          bool
 }
 
 var errHelp = errors.New("help requested")
@@ -69,6 +76,15 @@ func parseFlags(args []string, stdout, stderr io.Writer) (options, error) {
 		return err
 	})
 	fs.DurationVar(&opt.timeout, "timeout", defaultTimeout, "how long to wait for an answer to one request")
+	fs.IntVar(&opt.maxRedirects, "max-redirects", check.DefaultMaxRedirects, fmt.Sprintf("redirects to follow for one request, 0 to %d", maxMaxRedirects))
+	fs.IntVar(&opt.retries, "retries", check.DefaultRetries,
+		fmt.Sprintf("how often to repeat a check after a timeout or server error, 0 to %d", maxRetries))
+	fs.BoolVar(&opt.requireChecksum, "require-checksum", false,
+		"refuse primary metadata that has no checksum in repomd.xml, or only md5; dnf accepts both")
+	fs.BoolVar(&opt.strict, "strict", true,
+		"also report metadata that contradicts itself. With -strict=false only what would stop dnf counts:\n"+
+			"wrong sizes and package counts in the metadata are ignored, and so are files dnf\n"+
+			"doesn't download by default, such as filelists")
 	fs.IntVar(&opt.limit, "limit", 0, "check only the first `N` packages; 0 means all")
 	fs.BoolVar(&opt.quiet, "quiet", false, "print only the summary line (text format) and no progress")
 
@@ -121,6 +137,10 @@ func (o options) validate(rest []string, allowHigh bool) error {
 		return fmt.Errorf("-concurrency %d: want at most %d", o.concurrency, hardMaxConcurrency)
 	case o.timeout <= 0:
 		return fmt.Errorf("-timeout %v: want more than 0", o.timeout)
+	case o.maxRedirects < 0 || o.maxRedirects > maxMaxRedirects:
+		return fmt.Errorf("-max-redirects %d: want 0 to %d", o.maxRedirects, maxMaxRedirects)
+	case o.retries < 0 || o.retries > maxRetries:
+		return fmt.Errorf("-retries %d: want 0 to %d", o.retries, maxRetries)
 	case o.limit < 0:
 		return fmt.Errorf("-limit %d: want 0 (all) or more", o.limit)
 	}

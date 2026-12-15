@@ -77,6 +77,10 @@ func decompressAll(data []byte, href string, maxBytes int64) ([]byte, error) {
 
 func TestDecompressFormats(t *testing.T) {
 	plain := readFixture(t)
+	bz, err := os.ReadFile("testdata/primary.xml.bz2") // Go can't write bzip2; made with Python's bz2
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range []struct {
 		href string
 		data []byte
@@ -85,6 +89,7 @@ func TestDecompressFormats(t *testing.T) {
 		{"repodata/abc-primary.xml.xz", xzBytes(t, plain)},
 		{"repodata/abc-primary.xml.zst", zstdBytes(t, plain)},
 		{"repodata/abc-primary.xml", plain},
+		{"repodata/abc-primary.xml.bz2", bz},
 	} {
 		got, err := decompressAll(c.data, c.href, 1<<20)
 		if err != nil {

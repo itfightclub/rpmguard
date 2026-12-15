@@ -19,7 +19,7 @@ fetching only headers or file stats.
 2. Check that the other files it lists (`filelists`, `other`, `updateinfo` and so on) exist with the right size. They
    are not downloaded.
 3. Fetch the primary metadata, check its size and checksum against `repomd.xml` before using it, then decompress
-   it (gzip, xz or zstd) and stream it, so large repositories are never held in memory all at once.
+   it (gzip, xz, zstd or bzip2) and stream it, so large repositories are never held in memory all at once.
 4. For each package entry, check the file:
    - **Remote repositories:** send an HTTP `HEAD` request and compare `Content-Length` with the size in the metadata.
    - **Local repositories:** `stat` the file under the repository root and compare its size. Nothing outside the
@@ -57,11 +57,22 @@ rpmguard -repo /srv/repos/myrepo -format json
 | `-rate` | `10` | Most requests per second to any one host, or `unlimited` |
 | `-concurrency` | `3` | Checks to run at the same time, at most 32 |
 | `-allow-high-concurrency` | off | Allow more than 32 (up to 1024). Only for servers you run yourself |
-| `-timeout` | `15s` | How long to wait for an answer to one request |
+| `-timeout` | `30s` | How long to wait for an answer to one request |
+| `-retries` | `1` | How often to repeat a check after a timeout or server error, 0 to 10 |
+| `-max-redirects` | `6` | Redirects to follow for one request, 0 to 20 |
+| `-require-checksum` | off | Refuse primary metadata without a checksum in `repomd.xml`, or with only md5 |
+| `-strict` | on | `-strict=false` reports only what would stop dnf, see below |
 
 The defaults are deliberately gentle, because most mirrors are run by volunteers
 ([ADR 0003](docs/adr/0003-bounded-concurrency.md)). At 10 requests per second, AlmaLinux 9 BaseOS takes about
 3 minutes and EPEL 9 about 40. rpmguard slows down when a server asks it to, and stops calling one that keeps failing.
+
+### Compared with dnf
+
+rpmguard follows dnf's rules, so a repository that dnf can't use is reported as an error: the same redirect limit and
+timeout, and the same checksum types. By default it also reports metadata that contradicts itself, such as a wrong
+size or package count, and missing files that dnf 4 only downloads when needed, such as `filelists`. Use
+`-strict=false` to leave those out. [ADR 0007](docs/adr/0007-follow-dnf.md) has the full comparison.
 
 ### Exit codes
 

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/md5"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -115,6 +116,10 @@ func TestUsageErrors(t *testing.T) {
 		{"-repo", u, "-timeout", "0"},
 		{"-repo", u, "-timeout", "-1s"},
 		{"-repo", u, "-limit", "-1"},
+		{"-repo", u, "-retries", "-1"},
+		{"-repo", u, "-retries", "11"},
+		{"-repo", u, "-max-redirects", "-1"},
+		{"-repo", u, "-max-redirects", "21"},
 	} {
 		for _, extra := range [][]string{nil, {"-format", "json"}} {
 			if extra != nil && len(args) > 2 && args[2] == "-format" {
@@ -139,7 +144,8 @@ func TestHelp(t *testing.T) {
 	if code != 0 || errOut != "" {
 		t.Errorf("exit %d, stderr %q; want 0 and nothing", code, errOut)
 	}
-	for _, f := range []string{"-repo", "-format", "-concurrency", "-allow-high-concurrency", "-rate", "-timeout", "-limit", "-quiet"} {
+	for _, f := range []string{"-repo", "-format", "-concurrency", "-allow-high-concurrency", "-rate", "-timeout", "-limit", "-quiet",
+		"-max-redirects", "-retries", "-require-checksum", "-strict", "default 30s"} {
 		if !strings.Contains(out, f) {
 			t.Errorf("help doesn't mention %s", f)
 		}
@@ -169,7 +175,7 @@ func TestMetadataProblems(t *testing.T) {
 		"repomd 404":       {one(testrepo.RepomdPath, testrepo.Status(http.StatusNotFound)), 2, ""},
 		"repomd is HTML":   {one(testrepo.RepomdPath, testrepo.Content([]byte("<html><body>hi</body></html>"))), 2, ""},
 		"no primary":       {one(testrepo.RepomdPath, with(`type="primary"`, `type="x"`)), 2, ""},
-		"bad checksum":     {one(testrepo.RepomdPath, with(`"sha256"`, `"md5"`)), 2, ""},
+		"bad checksum":     {one(testrepo.RepomdPath, with(`"sha256"`, `"crc32"`)), 2, ""},
 		"no location":      {one(testrepo.RepomdPath, with(` href="`+testrepo.OtherPath+`"`, "")), 2, ""},
 		"negative size":    {one(testrepo.RepomdPath, with(`<size>`, `<size>-`)), 2, ""},
 		"primary 404":      {one(testrepo.PrimaryPath, testrepo.Status(http.StatusNotFound)), 3, "not_verified"},
@@ -179,7 +185,7 @@ func TestMetadataProblems(t *testing.T) {
 		"count is wrong":   {primary(`<metadata xmlns="http://linux.duke.edu/metadata/common" packages="1661"></metadata>`), 3, "ok"},
 		"primary 503":      {one(testrepo.PrimaryPath, testrepo.Status(http.StatusServiceUnavailable)), 4, "not_verified"},
 		"primary 403":      {one(testrepo.PrimaryPath, testrepo.Status(http.StatusForbidden)), 4, "not_verified"},
-		"primary xml:base": {one(testrepo.RepomdPath, with(`<location `, `<location xml:base="http://example.com/" `)), 4, "not_verified"},
+		"primary bad base": {one(testrepo.RepomdPath, with(`<location `, `<location xml:base="ftp://example.com/" `)), 4, "not_verified"},
 	} {
 		tr := testrepo.New(t)
 		tr.Publish(t, pkg("bash", 1))
@@ -555,7 +561,7 @@ func TestCopyingPrimaryCanBeInterrupted(t *testing.T) {
 	}
 	data, _ := repomd.Primary()
 	m := &report.Metadata{}
-	_, err = loadPrimary(ctx, plainSource{files[testrepo.PrimaryPath]}, data, m)
+	_, err = loadPrimary(ctx, plainSource{files[testrepo.PrimaryPath]}, data, true, m)
 	if !errors.Is(err, context.Canceled) || m.Checksum == report.ChecksumOK {
 		t.Errorf("error = %v, checksum %q; want the copy itself cancelled", err, m.Checksum)
 	}
@@ -586,4 +592,123 @@ func TestClosedPipe(t *testing.T) {
 	if err := cmd.Run(); cmd.ProcessState.ExitCode() != 4 {
 		t.Errorf("exit %d (%v), want 4", cmd.ProcessState.ExitCode(), err)
 	}
+}
+
+// What dnf accepts by default is accepted here, and the flags that differ
+// from it do what they say (ADR 0007).
+func TestLikeDnf(t *testing.T) {
+	const ns = `xmlns="http://linux.duke.edu/metadata/common"`
+	wrongCount := describe(t, []byte(`<metadata `+ns+` packages="1661"></metadata>`))
+	sum := func(t *testing.T) string { // the primary's checksum element
+		s := string(testrepo.Metadata(t, pkg("a", 1))[testrepo.RepomdPath])
+		return s[strings.Index(s, "<checksum") : strings.Index(s, "</checksum>")+len("</checksum>")]
+	}(t)
+	md5sum := fmt.Sprintf(`<checksum type="md5">%x</checksum>`, md5.Sum(testrepo.Metadata(t, pkg("a", 1))[testrepo.PrimaryPath]))
+	with := func(old, new string) map[string]http.HandlerFunc {
+		s := string(testrepo.Metadata(t, pkg("a", 1))[testrepo.RepomdPath])
+		if !strings.Contains(s, old) {
+			t.Fatalf("repomd.xml has no %q", old)
+		}
+		return one(testrepo.RepomdPath, testrepo.Content([]byte(strings.Replace(s, old, new, 1))))
+	}
+	noFilelists := one(testrepo.OtherPath, testrepo.Status(http.StatusNotFound))
+
+	for _, tc := range []struct {
+		name   string
+		faults map[string]http.HandlerFunc
+		args   []string
+		code   int
+		want   string // in stdout or stderr
+	}{
+		{"no checksum", with(sum, ""), nil, 0, "checksum not verified"},
+		{"no checksum, required", with(sum, ""), []string{"-require-checksum"}, 2, "no checksum"},
+		{"md5", with(sum, md5sum), nil, 0, "checksum OK (md5)"},
+		{"md5, required", with(sum, md5sum), []string{"-require-checksum"}, 2, "md5"},
+		{"sha256, required", nil, []string{"-require-checksum"}, 0, "checksum OK (sha256)"},
+		{"wrong count", wrongCount, nil, 3, "wrong package count"},
+		{"wrong count, lenient", wrongCount, []string{"-strict=false"}, 0, "Checked 0 packages"},
+		{"wrong size", with("<size>", "<size>1"), nil, 3, "size mismatch"},
+		{"wrong size, lenient", with("<size>", "<size>1"), []string{"-strict=false"}, 0, "Checked 1 package: 1 ok"},
+		{"wrong open-size, lenient", with("<open-size>", "<open-size>1"), []string{"-strict=false"}, 0, "Checked 1 package: 1 ok"},
+		{"no filelists", noFilelists, nil, 3, "METADATA MISSING (1)"},
+		{"no filelists, lenient", noFilelists, []string{"-strict=false"}, 0, "Checked 1 package: 1 ok"},
+	} {
+		tr := testrepo.New(t)
+		tr.Publish(t, pkg("a", 1))
+		for path, h := range tc.faults {
+			tr.Handle(path, h)
+		}
+		code, out, errOut := rpmguard(t.Context(), fast(append([]string{"-repo", tr.URL.String()}, tc.args...)...)...)
+		if code != tc.code || !strings.Contains(out+errOut, tc.want) {
+			t.Errorf("%s: exit %d, stdout %q, stderr %q; want %d, %q", tc.name, code, out, errOut, tc.code, tc.want)
+		}
+	}
+}
+
+// -strict=false still checks the files dnf does download, but only whether
+// they are there.
+func TestLenientChecksDnfFiles(t *testing.T) {
+	tr := testrepo.New(t)
+	tr.Publish(t, pkg("a", 1))
+	s := string(testrepo.Metadata(t, pkg("a", 1))[testrepo.RepomdPath])
+	tr.Handle(testrepo.RepomdPath, testrepo.Content([]byte(strings.Replace(s, `type="filelists"`, `type="updateinfo"`, 1))))
+	args := fast("-repo", tr.URL.String(), "-strict=false")
+	tr.Handle(testrepo.OtherPath, testrepo.File(4))
+	if code, out, _ := rpmguard(t.Context(), args...); code != 0 || strings.Contains(out, "METADATA") {
+		t.Errorf("wrong size: exit %d, stdout %q; want 0 and no note about it", code, out)
+	}
+	tr.Handle(testrepo.OtherPath, testrepo.Status(http.StatusNotFound))
+	if code, out, _ := rpmguard(t.Context(), args...); code != 3 {
+		t.Errorf("missing: exit %d, stdout %q; want 3", code, out)
+	}
+}
+
+// dnf follows xml:base for the primary, too.
+func TestPrimaryElsewhere(t *testing.T) {
+	tr, other := testrepo.New(t), testrepo.New(t)
+	tr.Publish(t, pkg("a", 1))
+	files := testrepo.Metadata(t, pkg("a", 1))
+	tr.Handle(testrepo.PrimaryPath, testrepo.Status(http.StatusNotFound))
+	tr.Handle(testrepo.RepomdPath, testrepo.Content([]byte(strings.Replace(string(files[testrepo.RepomdPath]),
+		"<location ", `<location xml:base="`+other.URL.String()+`" `, 1))))
+	other.Handle(testrepo.PrimaryPath, testrepo.Content(files[testrepo.PrimaryPath]))
+	if code, out, errOut := rpmguard(t.Context(), fast("-repo", tr.URL.String())...); code != 0 || !strings.Contains(out, "1 package: 1 ok") {
+		t.Errorf("exit %d, stdout %q, stderr %q; want 0", code, out, errOut)
+	}
+}
+
+func TestMaxRedirects(t *testing.T) {
+	for _, tc := range []struct {
+		hops int
+		args []string
+		code int
+	}{{6, nil, 0}, {7, nil, 2}, {1, []string{"-max-redirects", "0"}, 2}, {7, []string{"-max-redirects", "7"}, 0}} {
+		tr := testrepo.New(t)
+		tr.Publish(t, pkg("a", 1))
+		files := testrepo.Metadata(t, pkg("a", 1))
+		for i := range tc.hops { // repomd.xml -> hop1 -> ... -> the file
+			tr.Handle(hop(i, testrepo.RepomdPath), testrepo.Redirect(tr.URL.String()+hop(i+1, "")))
+		}
+		tr.Handle(hop(tc.hops, testrepo.RepomdPath), testrepo.Content(files[testrepo.RepomdPath]))
+		code, _, errOut := rpmguard(t.Context(), fast(append([]string{"-repo", tr.URL.String()}, tc.args...)...)...)
+		if code != tc.code {
+			t.Errorf("metadata, %d hops, %v: exit %d, stderr %q; want %d", tc.hops, tc.args, code, errOut, tc.code)
+		}
+	}
+	// And for packages, with the retry flag alongside.
+	tr := testrepo.New(t)
+	tr.Publish(t, pkg("a", 1), pkg("b", 1))
+	tr.Handle(pkg("a", 1).Path, testrepo.Redirect(tr.URL.String()+pkg("b", 1).Path))
+	tr.Handle(pkg("b", 1).Path, testrepo.Status(http.StatusInternalServerError))
+	code, out, _ := rpmguard(t.Context(), fast("-repo", tr.URL.String(), "-max-redirects", "0", "-retries", "0")...)
+	if code != 4 || !strings.Contains(out, "bad redirect") || heads(tr) != 2 {
+		t.Errorf("packages: exit %d, %d requests, stdout %q; want 4, 2, a refused redirect", code, heads(tr), out)
+	}
+}
+
+func hop(i int, first string) string {
+	if i == 0 {
+		return first
+	}
+	return fmt.Sprintf("hop%d", i)
 }

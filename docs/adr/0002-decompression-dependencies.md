@@ -44,6 +44,8 @@ Both libraries are widely used and pure Go (no cgo). No other dependency may be 
 - Tests need fixtures in all three formats. The libraries can also write them, so `internal/testrepo` can generate
   fixtures instead of storing opaque binaries.
 
+Since ADR 0007, bzip2 is read too (standard library), because dnf does.
+
 ## Alternatives considered
 
 - **Shell out to `xz` and `zstd`:** no Go dependencies, but a runtime requirement on the host, harder tests, and

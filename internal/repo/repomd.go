@@ -3,6 +3,7 @@ package repo
 import (
 	"encoding/xml"
 	"io"
+	"strings"
 )
 
 // Read repodata/repomd.xml and find the primary metadata location.
@@ -34,6 +35,9 @@ type Checksum struct {
 	Type  string `xml:"type,attr"`
 	Value string `xml:",chardata"`
 }
+
+// Given reports whether there is a checksum at all. It is optional in practice.
+func (c Checksum) Given() bool { return strings.TrimSpace(c.Value) != "" }
 
 // Location.Href is relative to the repository root, e.g.
 // "repodata/<hash>-primary.xml.gz".

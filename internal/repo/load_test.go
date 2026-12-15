@@ -31,7 +31,7 @@ func load(gz []byte, d Data, dir string, maxBytes, maxOpenBytes int64) (*Primary
 	if err != nil {
 		return nil, err
 	}
-	return LoadPrimary(context.Background(), s, d, maxOpenBytes)
+	return LoadPrimary(context.Background(), s, d, maxOpenBytes, false)
 }
 
 func fixture(t *testing.T) []byte {
@@ -153,9 +153,9 @@ func TestLoadPrimaryMalformed(t *testing.T) {
 		}
 	}
 	d, gz := loadEntry(t, fixture(t))
-	d.Location.Href = "repodata/primary.xml.bz2"
+	d.Location.Href = "repodata/primary.xml.zck"
 	if _, err := load(gz, d, t.TempDir(), 1<<20, 1<<20); !errors.Is(err, ErrUnsupported) || errors.Is(err, ErrMalformed) {
-		t.Errorf("bz2: error = %v, want ErrUnsupported only", err)
+		t.Errorf("zck: error = %v, want ErrUnsupported only", err)
 	}
 	// No count at all is fine.
 	d, gz = loadEntry(t, []byte(`<metadata `+ns+`></metadata>`))
@@ -176,7 +176,7 @@ func TestLoadCanceled(t *testing.T) {
 		t.Fatal(err)
 	}
 	cancel()
-	if _, err := LoadPrimary(ctx, s, d, 1<<20); !errors.Is(err, context.Canceled) || errors.Is(err, ErrMalformed) {
+	if _, err := LoadPrimary(ctx, s, d, 1<<20, false); !errors.Is(err, context.Canceled) || errors.Is(err, ErrMalformed) {
 		t.Errorf("parse: error = %v, want context.Canceled only", err)
 	}
 	if _, err := Spool(WithContext(ctx, bytes.NewReader(gz)), d, dir, 1<<20); !errors.Is(err, context.Canceled) {
@@ -194,7 +194,7 @@ func TestLoadPrimaryDiskErrorAndCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = s.f.Close() // every read fails from now on
-	if _, err := LoadPrimary(t.Context(), s, d, 1<<20); err == nil || errors.Is(err, ErrMalformed) {
+	if _, err := LoadPrimary(t.Context(), s, d, 1<<20, false); err == nil || errors.Is(err, ErrMalformed) {
 		t.Errorf("disk error: error = %v, want one that isn't ErrMalformed", err)
 	}
 
@@ -202,10 +202,29 @@ func TestLoadPrimaryDiskErrorAndCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.OpenSize++
-	if _, err := LoadPrimary(t.Context(), s, d, 1<<20); !errors.Is(err, ErrSizeMismatch) {
+	if _, err := LoadPrimary(t.Context(), s, d, 1<<20, false); !errors.Is(err, ErrSizeMismatch) {
 		t.Fatalf("error = %v, want ErrSizeMismatch", err)
 	}
 	if _, err := s.f.Stat(); !errors.Is(err, os.ErrClosed) {
 		t.Errorf("after a failed load: Stat error = %v, want the file closed", err)
+	}
+}
+
+// dnf ignores the packages attribute, so a caller can choose to.
+func TestLoadPrimaryIgnoreCount(t *testing.T) {
+	for _, n := range []string{"1661", "many"} {
+		d, gz := loadEntry(t, []byte(strings.Replace(string(fixture(t)), `packages="4"`, `packages="`+n+`"`, 1)))
+		s, err := Spool(bytes.NewReader(gz), d, t.TempDir(), 1<<20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := LoadPrimary(t.Context(), s, d, 1<<20, true)
+		if err != nil {
+			t.Fatalf("packages=%q: %v", n, err)
+		}
+		if err := p.Packages(func(Package) error { return nil }); err != nil || p.Count() != 4 {
+			t.Errorf("packages=%q: Packages error %v, Count %d; want nil, 4", n, err, p.Count())
+		}
+		_ = p.Close()
 	}
 }

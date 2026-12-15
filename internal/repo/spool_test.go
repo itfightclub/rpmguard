@@ -1,9 +1,11 @@
 package repo
 
 import (
+	"crypto/md5"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"os"
@@ -137,8 +139,8 @@ func TestSpoolBadInput(t *testing.T) {
 		}
 	}
 	d := spoolEntry(spoolData)
-	d.Checksum.Type = "md5"
-	check("md5 checksum", d, 1<<20, `unsupported checksum type "md5"`)
+	d.Checksum.Type = "crc32"
+	check("unknown checksum", d, 1<<20, `unsupported checksum type "crc32"`)
 	d = spoolEntry(spoolData)
 	d.Size = -5
 	check("negative size", d, 1<<20, "is negative")
@@ -201,5 +203,25 @@ func TestSpoolHugeLimit(t *testing.T) {
 	got, err := io.ReadAll(f)
 	if err != nil || string(got) != spoolData {
 		t.Errorf("data = %q, %v, want %q, nil", got, err, spoolData)
+	}
+}
+
+// Like dnf: md5 is compared, and no checksum at all is accepted.
+func TestSpoolLikeDnf(t *testing.T) {
+	d := spoolEntry(spoolData)
+	for name, sum := range map[string]Checksum{
+		"md5": {Type: "md5", Value: fmt.Sprintf("%x", md5.Sum([]byte(spoolData)))}, "none": {}, "no value": {Type: "sha256"},
+	} {
+		d.Checksum = sum
+		f, err := Spool(strings.NewReader(spoolData), d, t.TempDir(), 1<<20)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		_ = f.Close()
+	}
+	d.Checksum = Checksum{Type: "md5", Value: strings.Repeat("0", 32)}
+	if _, err := Spool(strings.NewReader(spoolData), d, t.TempDir(), 1<<20); !errors.Is(err, ErrChecksumMismatch) {
+		t.Errorf("wrong md5: error = %v, want ErrChecksumMismatch", err)
 	}
 }

@@ -19,8 +19,8 @@ All of this applies to HTTP checks. Local checks have no rate limit (concurrency
 | --- | --- | --- |
 | `-concurrency` (workers; also the max open connections per host) | **3**, the same as dnf's `max_parallel_downloads` | Hard ceiling **32**; above it requires `-allow-high-concurrency` |
 | `-rate` (requests per second, **per host**, small burst allowed) | **10** | Any positive number; `-rate unlimited` turns it off. `0` is rejected, never "unlimited" |
-| `-timeout` (per request) | 15s | |
-| Retries | 1, only for timeouts and 5xx, exponential backoff with jitter | |
+| `-timeout` (per request) | 30s, the same as dnf (15s until ADR 0007) | |
+| `-retries` | 1 (0 to 10), only for timeouts and 5xx, exponential backoff with jitter | |
 | Consecutive failures before giving up on a host | 20 | |
 
 Behaviour:
@@ -56,7 +56,7 @@ Behaviour:
   rate, so about 50 successes get it back from half.
 - Circuit breaker: every failed attempt counts (so a retried package counts twice); a definite answer resets the
   count. A stopped host also refuses redirects to it.
-- Redirects: any http(s) host, at most 5 hops (author's decision). rpmguard follows them itself, one request per
+- Redirects: any http(s) host, at most 6 hops, the same as dnf (`-max-redirects`; author's decision, ADR 0007). rpmguard follows them itself, one request per
   hop: each hop waits for its host's token outside the request timeout, gets the full timeout, and is counted as
   a success or failure for its own host. A redirect loop or a non-http(s) target is `Error` but not a host
   failure (M4 review: with Go's built-in following, a healthy redirector could be stopped).

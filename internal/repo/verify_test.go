@@ -84,12 +84,11 @@ func TestVerifyingReaderMismatchSticks(t *testing.T) {
 
 func TestVerifyingReaderBadChecksum(t *testing.T) {
 	for name, c := range map[string]Checksum{
-		"md5 not accepted": {Type: "md5", Value: strings.Repeat("0", 32)},
-		"unknown type":     {Type: "crc32", Value: "00000000"},
-		"no type":          {Type: "", Value: strings.Repeat("0", 64)},
-		"empty value":      {Type: "sha256", Value: ""},
-		"wrong length":     {Type: "sha256", Value: strings.Repeat("0", 40)},
-		"not hex":          {Type: "sha256", Value: strings.Repeat("z", 64)},
+		"unknown type": {Type: "crc32", Value: "00000000"},
+		"no type":      {Type: "", Value: strings.Repeat("0", 64)},
+		"empty value":  {Type: "sha256", Value: ""},
+		"wrong length": {Type: "sha256", Value: strings.Repeat("0", 40)},
+		"not hex":      {Type: "sha256", Value: strings.Repeat("z", 64)},
 	} {
 		if _, err := NewVerifyingReader(strings.NewReader(verifyData), c); err == nil {
 			t.Errorf("%s: NewVerifyingReader error = nil, want an error", name)

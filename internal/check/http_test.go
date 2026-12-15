@@ -149,17 +149,23 @@ func TestHTTPRedirect(t *testing.T) {
 	}
 }
 
-// At most 5 redirects; the 6th is Error, never Missing.
+// As many redirects as dnf (6); one more is Error, never Missing.
 func TestHTTPRedirectLimit(t *testing.T) {
-	for hops, want := range map[int]Status{5: OK, 6: Error} {
+	for _, tc := range []struct {
+		setting, hops int
+		want          Status
+	}{{0, 6, OK}, {0, 7, Error}, {2, 2, OK}, {2, 3, Error}, {-1, 0, OK}, {-1, 1, Error}} {
+		hops, want := tc.hops, tc.want
 		tr := testrepo.New(t)
 		for i := range hops {
 			tr.Handle(fmt.Sprintf("hop%d", i), testrepo.Redirect(fmt.Sprintf("hop%d", i+1)))
 		}
 		tr.AddFile(fmt.Sprintf("hop%d", hops), 100)
-		r := check(t, newHTTPChecker(t, tr.URL), pkg("hop0", 100))
+		c := newHTTPChecker(t, tr.URL)
+		c.MaxRedirects = tc.setting
+		r := check(t, c, pkg("hop0", 100))
 		if r.Status != want {
-			t.Errorf("%d hops: Status = %v, want %v (Err %v)", hops, r.Status, want, r.Err)
+			t.Errorf("MaxRedirects %d, %d hops: Status = %v, want %v (Err %v)", tc.setting, hops, r.Status, want, r.Err)
 		}
 	}
 }

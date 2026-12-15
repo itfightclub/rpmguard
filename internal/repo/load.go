@@ -15,6 +15,8 @@ type PrimaryFile struct {
 	href  string
 	limit int64 // most decompressed bytes to read
 	count int
+
+	ignoreCount bool // don't compare count with the metadata's own
 }
 
 // ErrMalformed means verified metadata can't be read as a package list, so
@@ -32,10 +34,13 @@ var ErrMalformed = errors.New("malformed metadata")
 // is ErrTooLarge, and what this program can't read is ErrUnsupported; those,
 // disk errors and a cancelled ctx say nothing about the repository.
 //
+// ignoreCount accepts a wrong packages="N" (ErrPackageCount), as dnf does. To
+// ignore the sizes too, leave them out of d.
+//
 // LoadPrimary takes over spool: the caller must Close the result, and on an
 // error spool is already closed.
-func LoadPrimary(ctx context.Context, spool *SpooledFile, d Data, maxOpenBytes int64) (*PrimaryFile, error) {
-	p := &PrimaryFile{spool: spool, href: d.Location.Href, limit: maxOpenBytes}
+func LoadPrimary(ctx context.Context, spool *SpooledFile, d Data, maxOpenBytes int64, ignoreCount bool) (*PrimaryFile, error) {
+	p := &PrimaryFile{spool: spool, href: d.Location.Href, limit: maxOpenBytes, ignoreCount: ignoreCount}
 	if err := p.load(ctx, d.OpenSize, maxOpenBytes); err != nil {
 		_ = spool.Close() // the error that matters is the one being returned
 		return nil, err
@@ -95,6 +100,9 @@ func (p *PrimaryFile) read(ctx context.Context, visit func(Package) error) (int6
 	defer dec.Close()
 	c := &countingReader{r: dec}
 	err = ReadPackages(c, visit)
+	if p.ignoreCount && errors.Is(err, ErrPackageCount) {
+		err = nil
+	}
 	return c.n, err
 }
 

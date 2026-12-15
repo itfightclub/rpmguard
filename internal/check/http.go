@@ -20,8 +20,12 @@ import (
 	"github.com/itfightclub/rpmguard/internal/source"
 )
 
-// maxRedirects is the most redirects one check follows (Go's default is 10).
-const maxRedirects = 5
+const (
+	// DefaultMaxRedirects is dnf's limit (librepo sets CURLOPT_MAXREDIRS to 6).
+	DefaultMaxRedirects = 6
+	// DefaultRetries is lower than dnf's 10, to go easy on servers in trouble.
+	DefaultRetries = 1
+)
 
 // HTTPChecker checks package files with HTTP HEAD requests under BaseURL.
 type HTTPChecker struct {
@@ -33,6 +37,14 @@ type HTTPChecker struct {
 	// redirect hops against the host they go to (ADR 0003). 0 means
 	// DefaultRate; math.Inf(1) turns the limit off; negative is an error.
 	Rate float64
+
+	// MaxRedirects is the most redirects one check follows. 0 means
+	// DefaultMaxRedirects, negative means none.
+	MaxRedirects int
+
+	// Retries is how often a check is repeated after a timeout or 5xx. 0
+	// means DefaultRetries, negative means never.
+	Retries int
 
 	clock  clock          // nil means real time; tests use a fake
 	jitter func() float64 // backoff multiplier; nil means random in [0.5, 1.5)
@@ -65,7 +77,7 @@ func (c *HTTPChecker) init() {
 //
 // The href must pass source.ParseHref; a package's xml:base, if set, replaces
 // BaseURL and must be an absolute http(s) URL (plan D4). Redirects to any
-// http(s) host are followed, at most maxRedirects of them (author's decision,
+// http(s) host are followed, at most MaxRedirects of them (author's decision,
 // M4). The request asks for Accept-Encoding: identity, so a server that
 // compresses on the fly can't report a compressed length.
 func (c *HTTPChecker) Check(ctx context.Context, pkg repo.Package) Result {
@@ -88,6 +100,7 @@ func (c *HTTPChecker) Check(ctx context.Context, pkg repo.Package) Result {
 		return fail(err)
 	}
 
+	retries := orDefault(c.Retries, DefaultRetries)
 	for attempt := 0; ; attempt++ {
 		resp, last, err := c.follow(ctx, target) //nolint:bodyclose // head closes every body before returning
 		res.URL, res.Redirected = source.DisplayURL(last), last.String() != target.String()
@@ -96,16 +109,16 @@ func (c *HTTPChecker) Check(ctx context.Context, pkg repo.Package) Result {
 			// ctx.Err(), not context.Cause: a signal's cause isn't Canceled.
 			return fail(fmt.Errorf("HEAD %s: %w", target, ctx.Err()))
 		}
-		var retry time.Duration // how long to wait before the one retry; -1 for none
+		var retry time.Duration // how long to wait before the next retry
 		if err != nil {
 			if errors.Is(err, ErrHostStopped) || errors.Is(err, errBadRedirect) {
 				return fail(err) // not this host's failure
 			}
 			c.hosts.bucket(last).failure()
-			if !isTimeout(err) || attempt > 0 {
+			if !isTimeout(err) || attempt >= retries {
 				return fail(err)
 			}
-			retry = c.backoff()
+			retry = c.backoff(attempt)
 		} else {
 			b := c.hosts.bucket(resp.Request.URL) // the host that answered, after redirects
 			code := resp.StatusCode
@@ -116,10 +129,10 @@ func (c *HTTPChecker) Check(ctx context.Context, pkg repo.Package) Result {
 				return fail(statusError(resp))
 			case code >= 500:
 				b.failure()
-				if attempt > 0 {
+				if attempt >= retries {
 					return fail(statusError(resp))
 				}
-				retry = c.backoff()
+				retry = c.backoff(attempt)
 				if pause, ok := c.retryAfter(resp); ok && code == http.StatusServiceUnavailable {
 					b.throttle(c.clock.Now(), pause)
 					retry = 0 // the host's pause is the wait
@@ -144,7 +157,7 @@ func badRedirect(format string, args ...any) error {
 }
 
 // follow sends HEAD for target and follows redirects (301, 302, 303, 307,
-// 308) itself, up to maxRedirects hops, to any http(s) host. Each hop is its
+// 308) itself, up to MaxRedirects hops, to any http(s) host. Each hop is its
 // own request: it waits for its host's token outside the client timeout,
 // gets the full Client.Timeout, and a host that answers with a redirect is
 // credited with a success. last is the final URL: the one that answered, or
@@ -168,8 +181,8 @@ func (c *HTTPChecker) follow(ctx context.Context, target *url.URL) (resp *http.R
 			return nil, u, badRedirect("HEAD %s: %w: %s without a usable Location", source.DisplayURL(u), errBadRedirect, resp.Status)
 		case next.Scheme != "http" && next.Scheme != "https":
 			return nil, u, badRedirect("HEAD %s: %w to %s: only http and https are followed", source.DisplayURL(u), errBadRedirect, source.DisplayURL(next))
-		case hop == maxRedirects:
-			return nil, u, badRedirect("HEAD %s: %w: stopped after %d redirects", target, errBadRedirect, maxRedirects)
+		case hop >= orDefault(c.MaxRedirects, DefaultMaxRedirects):
+			return nil, u, badRedirect("HEAD %s: %w: stopped after %d redirects", target, errBadRedirect, hop)
 		}
 		c.hosts.bucket(u).success() // it answered, sensibly
 		u = next
@@ -268,12 +281,12 @@ func (c *HTTPChecker) retryAfter(resp *http.Response) (pause time.Duration, ok b
 
 // backoff is the wait before the one retry: retryBackoff times a jitter in
 // [0.5, 1.5), so workers that failed together don't retry together.
-func (c *HTTPChecker) backoff() time.Duration {
+func (c *HTTPChecker) backoff(attempt int) time.Duration {
 	j := 0.5 + rand.Float64() //nolint:gosec // jitter, not security
 	if c.jitter != nil {
 		j = c.jitter()
 	}
-	return time.Duration(float64(retryBackoff) * j)
+	return time.Duration(float64(retryBackoff<<attempt) * j) // doubles each time
 }
 
 // isTimeout reports a timeout from the client or the network (not a
@@ -287,11 +300,22 @@ func isTimeout(err error) bool {
 func (c *HTTPChecker) target(pkg repo.Package) (*url.URL, error) {
 	base := c.BaseURL
 	if pkg.Base != "" {
-		b, err := url.Parse(pkg.Base)
-		if err != nil || (b.Scheme != "http" && b.Scheme != "https") || b.Host == "" || b.User != nil {
-			return nil, badBase(pkg.Base, "want an absolute http or https URL without credentials")
+		b, err := source.ParseBase(pkg.Base)
+		if err != nil {
+			return nil, &causeError{cause: "unusable xml:base", err: err}
 		}
 		base = b
 	}
 	return source.ResolveHref(base, pkg.Path)
+}
+
+// orDefault reads a setting where 0 means def and negative means none.
+func orDefault(n, def int) int {
+	switch {
+	case n == 0:
+		return def
+	case n < 0:
+		return 0
+	}
+	return n
 }

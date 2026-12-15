@@ -22,7 +22,7 @@ type HTTPSource struct {
 // 200 returns the body, capped at MaxBytes. 404 and 410 return an error
 // wrapping ErrNotFound. Every other status, and every transport error, is
 // "could not fetch" and never wraps ErrNotFound. Redirects follow Client's
-// policy (Go's default only follows http and https, at most 10 times).
+// policy (see LimitRedirects).
 //
 // The request sends Accept-Encoding: identity, so Go's transport doesn't
 // silently decompress a response sent with Content-Encoding: gzip: the
@@ -84,4 +84,15 @@ func (h *HTTPSource) String() string {
 func discard(body io.ReadCloser) {
 	_, _ = io.Copy(io.Discard, io.LimitReader(body, 4<<10))
 	_ = body.Close()
+}
+
+// LimitRedirects is an http.Client.CheckRedirect that follows at most n
+// redirects. (The client itself only follows http and https.)
+func LimitRedirects(n int) func(*http.Request, []*http.Request) error {
+	return func(_ *http.Request, via []*http.Request) error {
+		if len(via) > n { // via holds every request so far, the first one included
+			return fmt.Errorf("stopped after %d redirects", n)
+		}
+		return nil
+	}
 }

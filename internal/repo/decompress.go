@@ -3,6 +3,7 @@ package repo
 import (
 	"bufio"
 	"bytes"
+	"compress/bzip2"
 	"compress/gzip"
 	"errors"
 	"fmt"
@@ -33,11 +34,12 @@ var formats = []format{
 	{"gzip", ".gz", []byte{0x1f, 0x8b}},
 	{"xz", ".xz", []byte{0xfd, '7', 'z', 'X', 'Z', 0x00}},
 	{"zstd", ".zst", []byte{0x28, 0xb5, 0x2f, 0xfd}},
+	{"bzip2", ".bz2", []byte("BZh")}, // only old repositories
 	{"uncompressed XML", ".xml", nil},
 }
 
 // Decompress returns a reader of the decompressed metadata at href, read from r.
-// The format comes from href's suffix (.gz, .xz, .zst or plain .xml), and the
+// The format comes from href's suffix (.gz, .xz, .zst, .bz2 or plain .xml), and the
 // content's magic bytes must agree: a mismatch usually means the server sent the
 // wrong file or an error page. Reading more than maxBytes of decompressed data
 // fails with ErrTooLarge, which stops "decompression bombs"; callers derive the
@@ -60,7 +62,7 @@ func Decompress(r io.Reader, href string, maxBytes int64) (io.ReadCloser, error)
 
 	f, ok := formatFor(href)
 	if !ok {
-		return nil, fmt.Errorf("decompress %s: %w: format (want .xml, .gz, .xz or .zst)", href, ErrUnsupported)
+		return nil, fmt.Errorf("decompress %s: %w: format (want .xml, .gz, .xz, .zst or .bz2)", href, ErrUnsupported)
 	}
 
 	// Peek doesn't consume, so the decoder still sees the whole stream.
@@ -98,6 +100,8 @@ func Decompress(r io.Reader, href string, maxBytes int64) (io.ReadCloser, error)
 		}
 		dec = zr
 		closeFn = func() error { zr.Close(); return nil }
+	case "bzip2":
+		dec = bzip2.NewReader(br)
 	default: // uncompressed XML
 		dec = br
 	}

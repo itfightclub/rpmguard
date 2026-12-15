@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"crypto/md5"  //nolint:gosec // see checksumTypes
 	"crypto/sha1" //nolint:gosec // integrity check against the repo's own metadata, not a security boundary choice
 	"crypto/sha256"
 	"crypto/sha512"
@@ -33,12 +34,14 @@ func (e *ChecksumMismatchError) Error() string {
 func (e *ChecksumMismatchError) Is(target error) bool { return target == ErrChecksumMismatch }
 
 // checksumTypes are the algorithms accepted in repomd <checksum type="...">.
-// "sha" is the name older createrepo versions used for sha1. md5 is refused:
-// createrepo_c can write it, but it is too weak to call metadata verified.
+// "sha" is the name older createrepo versions used for sha1. md5
+// is accepted because dnf does; it finds damage, not tampering, and the
+// -require-checksum flag refuses it (ADR 0007).
 var checksumTypes = map[string]struct {
 	name string
 	new  func() hash.Hash
 }{
+	"md5":    {"md5", md5.New},
 	"sha":    {"sha1", sha1.New},
 	"sha1":   {"sha1", sha1.New},
 	"sha224": {"sha224", sha256.New224},
@@ -60,7 +63,7 @@ var checksumTypes = map[string]struct {
 func NewVerifyingReader(r io.Reader, sum Checksum) (io.Reader, error) {
 	t, ok := checksumTypes[strings.ToLower(sum.Type)]
 	if !ok {
-		return nil, fmt.Errorf("unsupported checksum type %q (want sha256, sha512, sha384, sha224 or sha1)", sum.Type)
+		return nil, fmt.Errorf("unsupported checksum type %q (want sha256, sha512, sha384, sha224, sha1 or md5)", sum.Type)
 	}
 	want := strings.ToLower(strings.TrimSpace(sum.Value))
 	h := t.new()

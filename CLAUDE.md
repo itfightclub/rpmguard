@@ -102,6 +102,8 @@ parse once as a dry run (`repo.LoadPrimary`) -> `PrimaryFile.Packages(visit)` ->
 - **Be gentle with other people's servers** (ADR 0003): per-host rate limit (default 10/s), concurrency 3 (ceiling
   32 without `-allow-high-concurrency`), honour 429/`Retry-After`, stop calling a host after 20 consecutive
   failures. Never make a default more aggressive without asking.
+- **Follow dnf** (ADR 0007): what stops dnf is an error here. Look dnf's rule up in librepo/libdnf/libsolv instead of
+  guessing, and make a deliberate difference settable with a flag.
 - **Exit codes are an interface:** 0 OK, 1 usage, 2 repomd.xml unusable, 3 broken metadata, 4 incomplete,
   5 broken packages; definite problems (5, 3) win over 4 (ADR 0004; table in the README). Don't change them without asking.
 

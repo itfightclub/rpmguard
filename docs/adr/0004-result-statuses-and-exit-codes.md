@@ -44,8 +44,8 @@ Details:
   (credentials, unknown scheme, no such directory) is also 2.
 - Every file `repomd.xml` lists is checked for existence and size, because dnf needs more than the primary. They are
   checked before the packages, also if the primary is unusable, and `-limit` doesn't apply to them.
-- A primary that rpmguard can't read for its own reasons (over its size cap, unsupported compression or encoding,
-  `xml:base`) is 4. Verified bytes that aren't a valid package list, or whose `packages="N"` is not the number of
+- A primary that rpmguard can't read for its own reasons (over its size cap, unsupported compression or encoding)
+  is 4. Verified bytes that aren't a valid package list, or whose `packages="N"` is not the number of
   packages, are 3.
 - A primary download cut off by a server that sent no `Content-Length` can't be told apart from a short file: 3.
 - **Interrupted** (Ctrl-C, SIGTERM): a partial report; 3 or 5 if such a problem was already found, else 4. Checks cut

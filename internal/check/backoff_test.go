@@ -327,7 +327,26 @@ func TestRedirectProblemsNotHostFailures(t *testing.T) {
 	if n := c.hosts.bucket(tr.URL).failCount(); n != 0 {
 		t.Errorf("failure count = %d, want 0", n)
 	}
-	if n := requests(tr); n != 7 {
-		t.Errorf("server saw %d requests, want 7 (6 for the loop, 1 for ftp, no retries)", n)
+	if n := requests(tr); n != 8 {
+		t.Errorf("server saw %d requests, want 8 (7 for the loop, 1 for ftp, no retries)", n)
+	}
+}
+
+// Every retry waits twice as long as the one before.
+func TestRetriesSetting(t *testing.T) {
+	for setting, want := range map[int]struct {
+		requests int
+		waited   time.Duration
+	}{-1: {1, 0}, 0: {2, time.Second}, 3: {4, 7 * time.Second}} {
+		tr := testrepo.New(t)
+		tr.Handle(bashPath, testrepo.Status(http.StatusInternalServerError))
+		c, clk := politeChecker(t, tr)
+		c.Retries = setting
+		if r := check(t, c, pkg(bashPath, 100)); r.Status != Error {
+			t.Errorf("Retries %d: Status = %v, want %v", setting, r.Status, Error)
+		}
+		if n := requests(tr); n != want.requests || !near(clk.Slept(), want.waited) {
+			t.Errorf("Retries %d: %d requests, waited %v; want %d, %v", setting, n, clk.Slept(), want.requests, want.waited)
+		}
 	}
 }

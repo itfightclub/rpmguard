@@ -56,6 +56,10 @@ type xmlLocation struct {
 	Base string `xml:"http://www.w3.org/XML/1998/namespace base,attr"`
 }
 
+// ErrPackageCount means the number of packages isn't the one the metadata
+// declares. dnf doesn't look at it.
+var ErrPackageCount = errors.New("wrong package count in the primary metadata")
+
 // ReadPackages streams the <package> entries of primary metadata (already
 // decompressed) and calls visit once per package, in document order. It holds
 // one package at a time, so memory use doesn't grow with the repository.
@@ -66,7 +70,8 @@ type xmlLocation struct {
 //   - malformed or truncated XML, including an empty body;
 //   - a root element other than <metadata> in the primary namespace;
 //   - a non-UTF-8 encoding (ErrUnsupported);
-//   - a packages="N" attribute on the root that isn't the number of packages;
+//   - a packages="N" attribute on the root that isn't the number of packages
+//     (ErrPackageCount, only after every package was visited);
 //   - a package without exactly one name, arch, version (ver and rel) and
 //     <location href>, with a repeated element, or with an invalid size.
 func ReadPackages(r io.Reader, visit func(Package) error) error {
@@ -80,7 +85,7 @@ func ReadPackages(r io.Reader, visit func(Package) error) error {
 		return nil, fmt.Errorf("%w: encoding %q: primary metadata must be UTF-8", ErrUnsupported, label)
 	}
 	n := 0           // packages seen, for error messages
-	declared := -1   // packages="N" on the root; -1 if absent
+	declared := ""   // packages="N" on the root
 	sawRoot := false // an empty or cut-off file may have no root element at all
 
 	for {
@@ -89,8 +94,8 @@ func ReadPackages(r io.Reader, visit func(Package) error) error {
 			if !sawRoot {
 				return errors.New("no <metadata> element: empty or truncated primary metadata")
 			}
-			if declared >= 0 && declared != n {
-				return fmt.Errorf("primary metadata says it lists %d packages, but has %d", declared, n)
+			if declared != "" && declared != strconv.Itoa(n) {
+				return fmt.Errorf("%w: it says it lists %.20q, but has %d", ErrPackageCount, declared, n)
 			}
 			return nil
 		}
@@ -113,11 +118,8 @@ func ReadPackages(r io.Reader, visit func(Package) error) error {
 			}
 			sawRoot = true
 			for _, a := range start.Attr {
-				if a.Name.Space != "" || a.Name.Local != "packages" {
-					continue
-				}
-				if declared, err = strconv.Atoi(a.Value); err != nil || declared < 0 {
-					return fmt.Errorf("invalid <metadata packages=%q>", a.Value)
+				if a.Name.Space == "" && a.Name.Local == "packages" {
+					declared = strings.TrimSpace(a.Value)
 				}
 			}
 			continue

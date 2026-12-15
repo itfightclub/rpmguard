@@ -408,3 +408,22 @@ download without `Content-Length`.
   "highest code wins" would then hide a known problem, so definite problems win over 4.
 - **Check every file `repomd.xml` lists,** not only the primary. Claude had only asked about a missing primary.
 - Count the rate limit per host name.
+
+## 2026-12-15: After M5, follow dnf's rules  (Claude Opus 5.5)
+
+**Asked:** the author asked what dnf's own rules are: "if dnf won't work, this should have an error too". Then: match
+dnf, and make the settings flags.
+
+**Planned:** read the source of librepo, libdnf and libsolv instead of answering from memory, and compare rule by rule.
+
+**AI got wrong, and how it was caught:** by that comparison, after the author's question. Claude had picked limits that
+sounded reasonable and never checked what dnf does. Packages got 5 redirects and metadata 10 (dnf: 6). rpmguard refused
+repositories dnf accepts (no checksum, md5, bzip2, a primary stored elsewhere).
+
+**Built:** dnf's redirect limit, timeout, checksum types and bzip2; `-max-redirects`, `-retries`, `-require-checksum`
+and `-strict`; ADR 0007 with the comparison and links to the exact commits read. Tests first, then mutation checks.
+
+**Review pass:** none by a separate agent for this change.
+
+**Author decided:** follow dnf by default, with flags for the settings. Claude proposed, and the author accepted, two
+exceptions: fewer retries than dnf, and reporting metadata that contradicts itself.

@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -103,14 +105,17 @@ func checkRepo(ctx context.Context, opt options, rep *report.Report, prog *progr
 	defer transport.CloseIdleConnections()
 
 	src, err := source.New(opt.repo, source.Options{
-		Client:    &http.Client{Transport: transport, Timeout: metadataTimeout},
+		Client: &http.Client{
+			Transport: transport, Timeout: metadataTimeout,
+			CheckRedirect: source.LimitRedirects(opt.maxRedirects),
+		},
 		UserAgent: userAgent,
 		MaxBytes:  maxPrimary,
 	})
 	if err != nil {
 		return err
 	}
-	repomd, err := readRepomd(ctx, src)
+	repomd, err := readRepomd(ctx, src, opt)
 	if err != nil {
 		return err
 	}
@@ -127,6 +132,9 @@ func checkRepo(ctx context.Context, opt options, rep *report.Report, prog *progr
 			Client:    &http.Client{Transport: transport, Timeout: opt.timeout},
 			UserAgent: userAgent,
 			Rate:      opt.rate,
+
+			MaxRedirects: noneIfZero(opt.maxRedirects),
+			Retries:      noneIfZero(opt.retries),
 		}
 		defer func() { rep.Hosts = h.Hosts() }()
 		checker = h
@@ -141,12 +149,21 @@ func checkRepo(ctx context.Context, opt options, rep *report.Report, prog *progr
 	if err := checkFiles(ctx, opt, repomd, checker, rep); err != nil {
 		return err
 	}
-	primary, err := loadPrimary(ctx, src, data, rep.Metadata)
+	primary, err := loadPrimary(ctx, src, data, opt.strict, rep.Metadata)
 	if err != nil {
 		return fmt.Errorf("primary metadata: %w", err)
 	}
 	defer primary.Close()
 	return checkPackages(ctx, opt, primary, checker, rep, prog)
+}
+
+// noneIfZero translates a flag, where 0 means none, for HTTPChecker, where
+// 0 means the default.
+func noneIfZero(n int) int {
+	if n == 0 {
+		return -1
+	}
+	return n
 }
 
 // newTransport is Go's default transport (proxy settings from the
@@ -164,10 +181,19 @@ func newTransport(opt options) *http.Transport {
 
 // loadPrimary downloads, verifies and parses the primary metadata, and
 // records in m how far it got.
-func loadPrimary(ctx context.Context, src source.Source, data repo.Data, m *report.Metadata) (*repo.PrimaryFile, error) {
+func loadPrimary(ctx context.Context, src source.Source, data repo.Data, strict bool, m *report.Metadata) (*repo.PrimaryFile, error) {
 	if data.Location.Base != "" {
-		// Looking for it under the repository could wrongly find it missing.
-		return nil, errors.New("stored outside the repository (xml:base), which is not supported")
+		h, ok := src.(*source.HTTPSource)
+		if !ok {
+			return nil, errors.New("a primary stored elsewhere (xml:base) can't be checked in a local repository")
+		}
+		base, err := source.ParseBase(data.Location.Base)
+		if err != nil {
+			return nil, err
+		}
+		elsewhere := *h
+		elsewhere.Base = base
+		src = &elsewhere
 	}
 	rc, err := src.Open(ctx, data.Location.Href)
 	if err != nil {
@@ -181,8 +207,10 @@ func loadPrimary(ctx context.Context, src source.Source, data repo.Data, m *repo
 		}
 		return nil, err
 	}
-	m.Checksum = report.ChecksumOK
-	primary, err := repo.LoadPrimary(ctx, spool, data, maxOpenPrimary)
+	if data.Checksum.Given() {
+		m.Checksum = report.ChecksumOK
+	}
+	primary, err := repo.LoadPrimary(ctx, spool, data, maxOpenPrimary, !strict)
 	if err != nil {
 		return nil, err
 	}
@@ -191,9 +219,9 @@ func loadPrimary(ctx context.Context, src source.Source, data repo.Data, m *repo
 }
 
 // readRepomd returns repomd.xml if it makes sense: the primary is listed,
-// with a checksum, every file has a location, and no
+// its checksum (if any) is one we can check, every file has a location, and no
 // size is negative.
-func readRepomd(ctx context.Context, src source.Source) (repo.Repomd, error) {
+func readRepomd(ctx context.Context, src source.Source, opt options) (repo.Repomd, error) {
 	rc, err := src.Open(ctx, repomdHref)
 	if err != nil {
 		return repo.Repomd{}, err
@@ -214,10 +242,23 @@ func readRepomd(ctx context.Context, src source.Source) (repo.Repomd, error) {
 	if !ok {
 		return repo.Repomd{}, fmt.Errorf("%s lists no primary metadata", repomdHref)
 	}
-	if _, err := repo.NewVerifyingReader(nil, data.Checksum); err != nil {
-		return repo.Repomd{}, fmt.Errorf("%s: primary: %w", repomdHref, err)
+	if data.Checksum.Given() {
+		if _, err := repo.NewVerifyingReader(nil, data.Checksum); err != nil {
+			return repo.Repomd{}, fmt.Errorf("%s: primary: %w", repomdHref, err)
+		}
 	}
-	for _, d := range repomd.Data {
+	switch {
+	case !opt.requireChecksum:
+	case !data.Checksum.Given():
+		return repo.Repomd{}, fmt.Errorf("%s gives no checksum for the primary metadata (-require-checksum)", repomdHref)
+	case strings.EqualFold(data.Checksum.Type, "md5"):
+		return repo.Repomd{}, fmt.Errorf("%s gives only an md5 checksum for the primary metadata (-require-checksum)", repomdHref)
+	}
+	for i := range repomd.Data {
+		d := &repomd.Data[i]
+		if !opt.strict {
+			d.Size, d.OpenSize = 0, 0 // dnf doesn't compare them
+		}
 		if d.Location.Href == "" {
 			return repo.Repomd{}, fmt.Errorf("%s: %s: no location", repomdHref, d.Type)
 		}
@@ -228,15 +269,23 @@ func readRepomd(ctx context.Context, src source.Source) (repo.Repomd, error) {
 	return repomd, nil
 }
 
+// dnfFiles are the files dnf 4 downloads by default besides the primary
+// (Repo::Impl::lrHandleInitBase in libdnf). Without one of them, dnf fails.
+var dnfFiles = []string{"group", "group_gz", "modules", "prestodelta", "updateinfo"}
+
 // checkFiles checks that the files repomd.xml lists exist with the right
 // size, except the primary, which is downloaded anyway. -limit is only about
-// packages.
+// packages. Without opt.strict, only dnfFiles are checked, and only that
+// they exist.
 func checkFiles(ctx context.Context, opt options, repomd repo.Repomd, c check.Checker, rep *report.Report) error {
 	var files []repo.Package
 	primarySeen := false
 	for _, d := range repomd.Data {
 		if d.Type == "primary" && !primarySeen {
 			primarySeen = true // the one Primary returned; a second one is checked
+			continue
+		}
+		if !opt.strict && !slices.Contains(dnfFiles, d.Type) {
 			continue
 		}
 		f := repo.Package{Name: d.Type, Path: d.Location.Href, Base: d.Location.Base, Size: d.Size}
@@ -253,7 +302,12 @@ func checkFiles(ctx context.Context, opt options, repomd repo.Repomd, c check.Ch
 		}
 		return nil
 	}
-	return runChecks(ctx, opt, "metadata files", len(files), produce, c, rep.AddFile)
+	return runChecks(ctx, opt, "metadata files", len(files), produce, c, func(r check.Result) {
+		if !opt.strict && r.Exists() {
+			r.Status = check.OK
+		}
+		rep.AddFile(r)
+	})
 }
 
 var errLimit = errors.New("limit reached")
