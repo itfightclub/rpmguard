@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "repo": "http://mirror.example.com/repo/",
+  "complete": true,
+  "metadata": {
+    "revision": "1765360000",
+    "checksum": "ok",
+    "checksum_type": "sha256",
+    "packages": 4
+  },
+  "hosts": [
+    "mirror.example.com"
+  ],
+  "summary": {
+    "checked": 4,
+    "ok": 0,
+    "size_unknown": 0,
+    "size_mismatch": 1,
+    "missing": 2,
+    "error": 1
+  },
+  "problems": [
+    {
+      "package": "bash-1.0-1.el9.noarch",
+      "path": "Packages/bash-1.0-1.el9.noarch.rpm",
+      "url": "http://mirror.example.com/repo/Packages/bash-1.0-1.el9.noarch.rpm",
+      "status": "missing",
+      "expected_size": 100
+    },
+    {
+      "package": "curl-1.0-1.el9.noarch",
+      "path": "Packages/curl-1.0-1.el9.noarch.rpm",
+      "url": "http://mirror.example.com/repo/Packages/curl-1.0-1.el9.noarch.rpm",
+      "status": "size_mismatch",
+      "expected_size": 200,
+      "actual_size": 7
+    },
+    {
+      "package": "glibc-1.0-1.el9.noarch",
+      "path": "Packages/glibc-1.0-1.el9.noarch.rpm",
+      "url": "http://mirror.example.com/repo/Packages/glibc-1.0-1.el9.noarch.rpm",
+      "status": "error",
+      "expected_size": 300,
+      "error": "HEAD http://mirror.example.com/repo/Packages/glibc-1.0-1.el9.noarch.rpm: unexpected status 403 Forbidden"
+    },
+    {
+      "package": "zlib-1.0-1.el9.noarch",
+      "path": "Packages/zlib-1.0-1.el9.noarch.rpm",
+      "url": "http://mirror.example.com/repo/moved.rpm",
+      "status": "missing",
+      "expected_size": 400
+    }
+  ],
+  "exit_code": 1
+}

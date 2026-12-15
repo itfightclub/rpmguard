@@ -1,0 +1,16 @@
+Repository: http://mirror.example.com/repo/
+Metadata:   revision 1765360000, checksum OK (sha256)
+
+MISSING (2)
+  Packages/bash-1.0-1.el9.noarch.rpm
+  Packages/zlib-1.0-1.el9.noarch.rpm
+    redirected to http://mirror.example.com/repo/moved.rpm
+
+WRONG SIZE (1)
+  Packages/curl-1.0-1.el9.noarch.rpm: expected 200 bytes, found 7
+
+COULD NOT CHECK (1)
+  403 Forbidden (1 package)
+    Packages/glibc-1.0-1.el9.noarch.rpm
+
+Checked 4 packages: 2 missing, 1 wrong size, 1 could not be checked

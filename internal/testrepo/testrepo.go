@@ -2,8 +2,8 @@
 // for unit tests, with per-path faults and a log of every request. Tests
 // never touch the network: everything goes to 127.0.0.1.
 //
-// Only package files for now (HEAD and GET report their size). Full
-// repositories with metadata come in M5.
+// AddFile serves single files; Publish serves a whole repository with
+// metadata, and WriteDir writes one to disk.
 package testrepo
 
 import (

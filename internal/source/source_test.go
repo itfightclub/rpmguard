@@ -379,3 +379,29 @@ func TestHTTPStringNilBase(t *testing.T) {
 		t.Errorf("String() = %q, want a placeholder", got)
 	}
 }
+
+// The repository is printed in reports and errors, so nothing secret in it
+// may show, also when the URL is refused or doesn't even parse.
+func TestDisplayHidesSecrets(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://example.com/repo/":                       "https://example.com/repo/",
+		"https://user:hunter2@example.com/r/?t=hunter2#x": "https://example.com/r/",
+		"https://example.com/r/?token=hunter2":            "https://example.com/r/",
+		"file:///srv/repo?t=hunter2":                      "file:///srv/repo",
+		"https://user:hunter2%zz@example.com/":            "(invalid URL)",
+		"user:hunter2@example.com/repo":                   "user:(invalid URL)",
+		"ftp://user:hunter2@example.com/r":                "ftp://example.com/r",
+		"/srv/repos/my repo":                              "/srv/repos/my repo",
+		"./what?":                                         "./what?",
+	} {
+		if got := Display(in); got != want {
+			t.Errorf("Display(%q) = %q, want %q", in, got, want)
+		}
+		if strings.Contains(in, "hunter2") {
+			_, err := New(in, Options{})
+			if err == nil || strings.Contains(err.Error(), "hunter2") {
+				t.Errorf("New(%q): error = %v, want one without the secret", in, err)
+			}
+		}
+	}
+}

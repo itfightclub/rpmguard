@@ -40,22 +40,22 @@ func (r *Report) Text(w io.Writer, quiet bool) error {
 }
 
 func (r *Report) header(b *bufio.Writer) {
-	fmt.Fprintf(b, "Repository: %s\n", clean(r.Repo))
+	fmt.Fprintf(b, "Repository: %s\n", Clean(r.Repo))
 	if m := r.Metadata; m != nil {
 		var parts []string
 		if m.Revision != "" {
-			parts = append(parts, "revision "+clean(m.Revision))
+			parts = append(parts, "revision "+Clean(m.Revision))
 		}
 		sum := map[string]string{ChecksumOK: "checksum OK", ChecksumMismatch: "checksum MISMATCH"}[m.Checksum]
 		sum = cmp.Or(sum, "checksum not verified")
 		if m.ChecksumType != "" {
-			sum += " (" + clean(m.ChecksumType) + ")"
+			sum += " (" + Clean(m.ChecksumType) + ")"
 		}
 		parts = append(parts, sum)
 		fmt.Fprintf(b, "Metadata:   %s\n", strings.Join(parts, ", "))
 	}
 	if len(r.Hosts) > 1 { // one host is just the repository's
-		fmt.Fprintf(b, "Hosts:      %s\n", clean(strings.Join(r.Hosts, ", ")))
+		fmt.Fprintf(b, "Hosts:      %s\n", Clean(strings.Join(r.Hosts, ", ")))
 	}
 }
 
@@ -67,16 +67,16 @@ func (r *Report) files(b *bufio.Writer, title string, s check.Status) {
 	}
 	fmt.Fprintf(b, "\n%s (%d)\n", title, len(ps))
 	for _, p := range ps {
-		fmt.Fprintf(b, "  %s", clean(p.Package.Path))
+		fmt.Fprintf(b, "  %s", Clean(p.Package.Path))
 		if s == check.SizeMismatch {
 			fmt.Fprintf(b, ": expected %d bytes, found %d", p.Package.Size, p.Size)
 		}
 		fmt.Fprintln(b)
 		switch {
 		case p.Redirected:
-			fmt.Fprintf(b, "    redirected to %s\n", clean(p.URL))
+			fmt.Fprintf(b, "    redirected to %s\n", Clean(p.URL))
 		case p.Package.Base != "":
-			fmt.Fprintf(b, "    at %s\n", clean(p.URL))
+			fmt.Fprintf(b, "    at %s\n", Clean(p.URL))
 		}
 	}
 }
@@ -103,9 +103,9 @@ func (r *Report) groups(b *bufio.Writer, title string, s check.Status, cause fun
 	fmt.Fprintf(b, "\n%s (%d)\n", title, len(ps))
 	for _, c := range causes {
 		group := byCause[c]
-		fmt.Fprintf(b, "  %s (%s)\n", clean(c), packages(len(group)))
+		fmt.Fprintf(b, "  %s (%s)\n", Clean(c), packages(len(group)))
 		for _, p := range group[:min(listed, len(group))] {
-			fmt.Fprintf(b, "    %s\n", clean(p.Package.Path))
+			fmt.Fprintf(b, "    %s\n", Clean(p.Package.Path))
 		}
 		if more := len(group) - listed; more > 0 {
 			fmt.Fprintf(b, "    ... and %d more (-format json lists all)\n", more)
@@ -158,10 +158,10 @@ func packages(n int) string {
 	return fmt.Sprintf("%d packages", n)
 }
 
-// clean escapes everything that isn't printable (control characters, escape
+// Clean escapes everything that isn't printable (control characters, escape
 // sequences, text direction overrides): names and errors come from the
 // repository and must not be able to control the terminal or fake a line.
-func clean(s string) string {
+func Clean(s string) string {
 	var b strings.Builder
 	for _, c := range s {
 		if unicode.IsPrint(c) {

@@ -54,13 +54,30 @@ func New(repo string, opt Options) (Source, error) {
 	if repo == "" {
 		return nil, errors.New("no repository given")
 	}
-	// Anything that doesn't parse as a URL with a scheme is a plain path. A
-	// one-letter "scheme" is a Windows drive letter (C:\repo).
-	if u, err := url.Parse(repo); err == nil && u.Scheme != "" &&
-		(len(u.Scheme) > 1 || runtime.GOOS != "windows") {
-		return newURL(repo, u, opt)
+	u, ok := parseURL(repo)
+	switch {
+	case !ok:
+		// The text is left out: it may hold a password.
+		return nil, errors.New("the repository URL is not valid")
+	case u != nil:
+		return newURL(Display(repo), u, opt)
 	}
 	return dirSource(repo)
+}
+
+// parseURL returns repo as a URL, or nil if it is a plain directory path:
+// anything without a scheme. A one-letter "scheme" is a Windows drive letter
+// (C:\repo). Something with "://" that doesn't parse is a mistyped URL, not a
+// directory: then ok is false.
+func parseURL(repo string) (u *url.URL, ok bool) {
+	u, err := url.Parse(repo)
+	if err != nil {
+		return nil, !strings.Contains(repo, "://")
+	}
+	if u.Scheme == "" || len(u.Scheme) == 1 && runtime.GOOS == "windows" {
+		return nil, true
+	}
+	return u, true
 }
 
 // dirSource checks that root is an existing directory, so a mistyped -repo is
@@ -76,6 +93,7 @@ func dirSource(root string) (Source, error) {
 	return DirSource{Root: root}, nil
 }
 
+// newURL uses repo only in messages.
 func newURL(repo string, u *url.URL, opt Options) (Source, error) {
 	switch u.Scheme {
 	case "file":
@@ -98,7 +116,7 @@ func newURL(repo string, u *url.URL, opt Options) (Source, error) {
 		case u.Host == "":
 			return nil, fmt.Errorf("repository URL %q has no host", repo)
 		case u.User != nil:
-			return nil, fmt.Errorf("repository URL %q: credentials in the URL are not supported", u.Redacted())
+			return nil, fmt.Errorf("repository URL %q: credentials in the URL are not supported", repo)
 		case u.RawQuery != "" || u.ForceQuery || u.Fragment != "":
 			return nil, fmt.Errorf("repository URL %q: a query or fragment is not supported", repo)
 		}
@@ -205,3 +223,21 @@ func (l *limitedBody) Read(p []byte) (int, error) {
 }
 
 func (l *limitedBody) Close() error { return l.rc.Close() }
+
+// Display returns repo, as given to New, in a form that is safe to print:
+// without credentials, query or fragment. Those are refused by New, but the
+// refusal and the report still name the repository.
+func Display(repo string) string {
+	u, ok := parseURL(repo)
+	switch {
+	case !ok:
+		return "(invalid URL)"
+	case u == nil:
+		return repo
+	case u.Opaque != "": // "user:password@host", a URL without its scheme
+		return u.Scheme + ":(invalid URL)"
+	}
+	shown := *u
+	shown.User, shown.RawQuery, shown.ForceQuery, shown.Fragment, shown.RawFragment = nil, "", false, "", ""
+	return shown.String()
+}
