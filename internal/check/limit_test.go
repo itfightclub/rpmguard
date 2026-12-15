@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -88,13 +89,19 @@ func TestRateLimitDefault(t *testing.T) {
 	}
 }
 
+// otherHost is r's URL under another host name: the rate limit goes by name,
+// and every test server is on 127.0.0.1.
+func otherHost(r *testrepo.Repo) string {
+	return strings.Replace(r.URL.String(), "127.0.0.1", "localhost", 1)
+}
+
 func TestRateLimitPerHost(t *testing.T) {
 	a, b := testrepo.New(t), testrepo.New(t)
 	a.AddFile(bashPath, 100)
 	b.AddFile(bashPath, 100)
 	c, clk := limitedChecker(t, a, 10)
 	other := pkg(bashPath, 100)
-	other.Base = b.URL.String()
+	other.Base = otherHost(b)
 	for range 3 { // each host's burst, no waiting
 		check(t, c, pkg(bashPath, 100))
 		check(t, c, other)
@@ -108,10 +115,10 @@ func TestRateLimitPerHost(t *testing.T) {
 func TestRateLimitRedirectHop(t *testing.T) {
 	a, b := testrepo.New(t), testrepo.New(t)
 	b.AddFile(bashPath, 100)
-	a.Handle(bashPath, testrepo.Redirect(b.URL.String()+bashPath))
+	a.Handle(bashPath, testrepo.Redirect(otherHost(b)+bashPath))
 	c, clk := limitedChecker(t, a, 10)
 	direct := pkg(bashPath, 100)
-	direct.Base = b.URL.String()
+	direct.Base = otherHost(b)
 	for range 3 { // use up b's burst directly
 		check(t, c, direct)
 	}
@@ -268,5 +275,40 @@ func TestNoBurstAfterPause(t *testing.T) {
 	// less as it recovers); a burst would make it exactly 2s.
 	if got := clk.Slept(); got < 2500*time.Millisecond {
 		t.Errorf("waited %v for the pause and 3 requests, want over 2.5s: no burst after a pause", got)
+	}
+}
+
+// http and https on one server are one server: redirecting every request
+// from one to the other must not double the load it gets. But if only one of
+// the ports is dead, the failures count for that one (M5 review).
+func TestRateSharedAcrossPorts(t *testing.T) {
+	h := &hosts{rate: 10, m: map[string]*bucket{}, limits: map[string]*limiter{}}
+	at := func(s string) *bucket {
+		u, err := url.Parse(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h.bucket(u)
+	}
+	clk := &fakeClock{now: time.Unix(0, 0)}
+	for range 10 {
+		for _, u := range []string{"http://example.com/", "https://EXAMPLE.com./"} {
+			if err := at(u).wait(t.Context(), clk); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if got := clk.Slept(); !near(got, 1700*time.Millisecond) { // 20 requests, 3 at once
+		t.Errorf("20 requests over two ports waited %v, want 1.7s", got)
+	}
+	for range maxFailures {
+		at("http://example.com/").success()
+		at("https://example.com/").failure()
+	}
+	if err := at("https://example.com/").wait(t.Context(), clk); !errors.Is(err, ErrHostStopped) {
+		t.Errorf("dead port: error = %v, want ErrHostStopped", err)
+	}
+	if err := at("http://example.com/").wait(t.Context(), clk); err != nil {
+		t.Errorf("healthy port: error = %v, want nil", err)
 	}
 }

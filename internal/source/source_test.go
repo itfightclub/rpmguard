@@ -391,6 +391,12 @@ func TestDisplayHidesSecrets(t *testing.T) {
 		"https://user:hunter2%zz@example.com/":            "(invalid URL)",
 		"user:hunter2@example.com/repo":                   "user:(invalid URL)",
 		"ftp://user:hunter2@example.com/r":                "ftp://example.com/r",
+		"https//user:hunter2@example.com/":                "https//(hidden)@example.com/",
+		"//user:hunter2@example.com/r":                    "//example.com/r",
+		"//hunter2@example.com/r":                         "//example.com/r",
+		"https:/user:hunter2@example.com/r":               "https:/(hidden)@example.com/r",
+		"user:hunter2@example.com":                        "user:(invalid URL)",
+		"/srv/repo@2026-12-01":                            "/srv/repo@2026-12-01",
 		"/srv/repos/my repo":                              "/srv/repos/my repo",
 		"./what?":                                         "./what?",
 	} {
@@ -403,5 +409,26 @@ func TestDisplayHidesSecrets(t *testing.T) {
 				t.Errorf("New(%q): error = %v, want one without the secret", in, err)
 			}
 		}
+	}
+}
+
+// The transport's own errors name the URL that failed, which after a
+// redirect is one the server chose (M5 review).
+func TestHTTPRedirectSecretHidden(t *testing.T) {
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	for _, location := range []string{closed.URL + "/x?sig=hunter2", "http://exa mple.com/?sig=hunter2"} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Location", location)
+			w.WriteHeader(http.StatusFound)
+		}))
+		src, err := New(srv.URL, Options{Client: srv.Client(), MaxBytes: 10})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = src.Open(t.Context(), "x"); err == nil || strings.Contains(err.Error(), "hunter2") {
+			t.Errorf("redirect to %s: error = %v, want one without the secret", location, err)
+		}
+		srv.Close()
 	}
 }

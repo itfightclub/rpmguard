@@ -10,10 +10,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 )
@@ -85,10 +87,16 @@ func parseURL(repo string) (u *url.URL, ok bool) {
 func dirSource(root string) (Source, error) {
 	fi, err := os.Stat(root) //nolint:gosec // root is the user's own -repo argument, not metadata
 	if err != nil {
-		return nil, fmt.Errorf("repository directory: %w", err)
+		// Only the reason: the full error repeats root, which may be a
+		// mistyped URL with a password in it.
+		var pe *fs.PathError
+		if errors.As(err, &pe) {
+			err = pe.Err
+		}
+		return nil, fmt.Errorf("repository directory %s: %w", Display(root), err)
 	}
 	if !fi.IsDir() {
-		return nil, fmt.Errorf("repository %s is not a directory", root)
+		return nil, fmt.Errorf("repository %s is not a directory", Display(root))
 	}
 	return DirSource{Root: root}, nil
 }
@@ -226,18 +234,55 @@ func (l *limitedBody) Close() error { return l.rc.Close() }
 
 // Display returns repo, as given to New, in a form that is safe to print:
 // without credentials, query or fragment. Those are refused by New, but the
-// refusal and the report still name the repository.
+// refusal and the report still name the repository. A mistyped URL that ends
+// up read as a directory path ("https//user:password@host") is covered too.
 func Display(repo string) string {
 	u, ok := parseURL(repo)
 	switch {
 	case !ok:
 		return "(invalid URL)"
 	case u == nil:
-		return repo
+		if p, err := url.Parse(repo); err == nil && p.User != nil { // "//user@host/"
+			return DisplayURL(p)
+		}
+		return userinfo.ReplaceAllString(repo, "(hidden)@")
 	case u.Opaque != "": // "user:password@host", a URL without its scheme
 		return u.Scheme + ":(invalid URL)"
+	case u.Host == "" && userinfo.MatchString(u.Path): // "https:/user:password@host/"
+		return u.Scheme + ":" + userinfo.ReplaceAllString(u.Path, "(hidden)@")
 	}
+	return DisplayURL(u)
+}
+
+// userinfo matches "user:password@" at the start of a path segment. The
+// colon is required: "repo@2026-12-01" is a normal directory name.
+var userinfo = regexp.MustCompile(`[^/:]*:[^/]*@`)
+
+// DisplayURL returns u without credentials, query and fragment. Servers
+// choose where redirects go, and signed URLs carry secrets in the query.
+func DisplayURL(u *url.URL) string {
 	shown := *u
 	shown.User, shown.RawQuery, shown.ForceQuery, shown.Fragment, shown.RawFragment = nil, "", false, "", ""
 	return shown.String()
+}
+
+// CleanError makes an error from http.Client safe to print: the URL it names
+// goes through DisplayURL.
+func CleanError(err error) error {
+	var ue *url.Error
+	if !errors.As(err, &ue) {
+		return err
+	}
+	clean := *ue
+	if u, perr := url.Parse(ue.URL); perr == nil {
+		clean.URL = DisplayURL(u)
+	} else {
+		clean.URL = "(invalid URL)"
+	}
+	// net/http quotes a Location header it can't parse, and has no error
+	// type for it.
+	if strings.HasPrefix(ue.Err.Error(), "failed to parse Location header") {
+		clean.Err = errors.New("redirected to an invalid URL")
+	}
+	return &clean
 }

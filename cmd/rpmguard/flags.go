@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/itfightclub/rpmguard/internal/check"
+	"github.com/itfightclub/rpmguard/internal/source"
 )
 
 // Defaults and ceiling from ADR 0003. Don't make them more aggressive.
@@ -81,7 +82,7 @@ func parseFlags(args []string, stdout, stderr io.Writer) (options, error) {
 func (o options) validate(rest []string, allowHigh bool) error {
 	switch {
 	case len(rest) > 0:
-		return fmt.Errorf("unexpected argument %q", rest[0])
+		return fmt.Errorf("unexpected argument %q", source.Display(rest[0]))
 	case o.repo == "":
 		return errors.New("-repo is required")
 	case o.format != "text" && o.format != "json":

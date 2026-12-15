@@ -54,7 +54,7 @@ func (h *HTTPSource) Open(ctx context.Context, href string) (io.ReadCloser, erro
 	//nolint:bodyclose // closed by discard below, or by the caller via limitedBody
 	resp, err := h.Client.Do(req) // the error already names the method and URL
 	if err != nil {
-		return nil, err
+		return nil, CleanError(err)
 	}
 	switch resp.StatusCode {
 	case http.StatusOK:

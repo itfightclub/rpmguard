@@ -18,14 +18,9 @@ type causeError struct {
 	err   error
 }
 
-// badBase is the error for a package whose xml:base can't be used. The text
-// leaves out any password.
+// badBase is the error for a package whose xml:base can't be used.
 func badBase(base, why string) error {
-	if u, err := url.Parse(base); err == nil {
-		base = u.Redacted()
-	} else {
-		base = "(not a URL)"
-	}
+	base = source.Display(base)
 	return &causeError{cause: "unusable xml:base", err: fmt.Errorf("location has xml:base %q: %s", base, why)}
 }
 

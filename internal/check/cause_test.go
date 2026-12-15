@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net"
 	"net/http"
@@ -191,11 +192,38 @@ func TestInterruptedWithCause(t *testing.T) {
 func TestBadBaseHidesPassword(t *testing.T) {
 	tr := testrepo.New(t)
 	for name, c := range map[string]Checker{"http": newHTTPChecker(t, tr.URL), "local": &LocalChecker{Root: t.TempDir()}} {
-		p := pkg("a.rpm", 1)
-		p.Base = "http://user:hunter2@example.com/"
-		r := check(t, c, p)
-		if r.Status != Error || strings.Contains(r.Err.Error()+Cause(r.Err), "hunter2") {
-			t.Errorf("%s: Status = %v, Err = %v; want %v without the password", name, r.Status, r.Err, Error)
+		for _, base := range []string{
+			"http://user:hunter2@example.com/", "http:u:hunter2@example.com/", "ftp://hunter2@example.com/?k=hunter2",
+		} {
+			p := pkg("a.rpm", 1)
+			p.Base = base
+			r := check(t, c, p)
+			if r.Status != Error || strings.Contains(r.Err.Error()+Cause(r.Err), "hunter2") {
+				t.Errorf("%s: Status = %v, Err = %v; want %v without the password", name, r.Status, r.Err, Error)
+			}
+		}
+	}
+}
+
+// A redirect can lead to a signed URL or one with a token as user name.
+// Neither may reach a report, whatever the outcome (M5 review).
+func TestRedirectSecretsHidden(t *testing.T) {
+	tr := testrepo.New(t)
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	for name, location := range map[string]string{
+		"missing":      "/gone?X-Amz-Signature=hunter2",
+		"user name":    strings.Replace(tr.URL.String(), "http://", "http://hunter2@", 1) + "gone",
+		"refused":      closed.URL + "/x?sig=hunter2#hunter2",
+		"other scheme": "ftp://hunter2@example.com/x?sig=hunter2",
+		"unparsable":   "http://exa mple.com/?sig=hunter2",
+		"error":        "/forbidden?sig=hunter2",
+	} {
+		tr.Handle("/forbidden", testrepo.Status(http.StatusForbidden))
+		tr.Handle("a.rpm", testrepo.StatusHeader(http.StatusFound, "Location", location))
+		r := check(t, newHTTPChecker(t, tr.URL), pkg("a.rpm", 1))
+		if shown := r.URL + " " + fmt.Sprint(r.Err) + " " + Cause(r.Err); strings.Contains(shown, "hunter2") {
+			t.Errorf("%s: secret shown: %s", name, shown)
 		}
 	}
 }

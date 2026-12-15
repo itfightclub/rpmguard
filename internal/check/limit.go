@@ -52,18 +52,26 @@ const (
 // maxFailures consecutive failures. The package could not be checked.
 var ErrHostStopped = errors.New("host stopped responding")
 
-// bucket is one host's state: a token bucket (up to burst tokens, refilled
-// at rate per second; standard library only), a pause set by Retry-After,
-// and a count of consecutive failures for the circuit breaker.
-type bucket struct {
+// limiter is the request budget of one host name: a token bucket (up to burst
+// tokens, refilled at rate per second; standard library only) and a pause
+// set by Retry-After. All ports of the host share it, so a redirect from
+// http to https doesn't double the load on the server.
+type limiter struct {
 	mu          sync.Mutex
 	configured  float64 // the rate asked for; +Inf means no limit
 	rate        float64 // current rate: lower after a 429, recovering
 	tokens      float64
 	last        time.Time // when tokens was last brought up to date
 	pausedUntil time.Time
-	fails       int
-	stopped     bool
+}
+
+// bucket is one host:port: its host's limiter, plus the circuit breaker. The
+// breaker is per port, because otherwise the answers of a healthy http port
+// would keep resetting the failures of a dead https one.
+type bucket struct {
+	*limiter
+	fails   int // consecutive; guarded by limiter.mu
+	stopped bool
 }
 
 // wait takes one token, sleeping until one is available, the host's pause
@@ -151,18 +159,23 @@ func (b *bucket) currentRate() float64 {
 	return b.rate
 }
 
-// hosts holds one bucket per host ("host:port", lower case).
+// hosts holds one bucket per "host:port" and one limiter per host name.
 type hosts struct {
-	mu   sync.Mutex
-	rate float64
-	m    map[string]*bucket
+	mu     sync.Mutex
+	rate   float64
+	m      map[string]*bucket
+	limits map[string]*limiter
+}
+
+func hostName(u *url.URL) string {
+	return strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
 }
 
 // hostKey names the server behind u: lower case, no trailing dot, and the
 // default port filled in, so http://Example.com and http://example.com:80
 // share one bucket.
 func hostKey(u *url.URL) string {
-	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	host := hostName(u)
 	port := u.Port()
 	if port == "" {
 		port = "80"
@@ -174,13 +187,18 @@ func hostKey(u *url.URL) string {
 }
 
 func (h *hosts) bucket(u *url.URL) *bucket {
-	host := hostKey(u)
+	key, name := hostKey(u), hostName(u)
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	b, ok := h.m[host]
+	b, ok := h.m[key]
 	if !ok {
-		b = &bucket{configured: h.rate, rate: h.rate}
-		h.m[host] = b
+		l, ok := h.limits[name]
+		if !ok {
+			l = &limiter{configured: h.rate, rate: h.rate}
+			h.limits[name] = l
+		}
+		b = &bucket{limiter: l}
+		h.m[key] = b
 	}
 	return b
 }

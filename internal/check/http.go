@@ -51,7 +51,7 @@ func (c *HTTPChecker) init() {
 			c.clock = realClock{}
 		}
 		rate, err := checkRate(c.Rate)
-		c.hosts, c.initErr = &hosts{rate: rate, m: map[string]*bucket{}}, err
+		c.hosts, c.initErr = &hosts{rate: rate, m: map[string]*bucket{}, limits: map[string]*limiter{}}, err
 	})
 }
 
@@ -90,7 +90,7 @@ func (c *HTTPChecker) Check(ctx context.Context, pkg repo.Package) Result {
 
 	for attempt := 0; ; attempt++ {
 		resp, last, err := c.follow(ctx, target) //nolint:bodyclose // head closes every body before returning
-		res.URL, res.Redirected = last.Redacted(), last.String() != target.String()
+		res.URL, res.Redirected = source.DisplayURL(last), last.String() != target.String()
 		if ctx.Err() != nil {
 			// Cancelled (Ctrl-C, or the run ended): not the host's fault, no retry.
 			// ctx.Err(), not context.Cause: a signal's cause isn't Canceled.
@@ -165,9 +165,9 @@ func (c *HTTPChecker) follow(ctx context.Context, target *url.URL) (resp *http.R
 		next, lerr := resp.Location()
 		switch {
 		case lerr != nil:
-			return nil, u, badRedirect("HEAD %s: %w: %s without a usable Location", u.Redacted(), errBadRedirect, resp.Status)
+			return nil, u, badRedirect("HEAD %s: %w: %s without a usable Location", source.DisplayURL(u), errBadRedirect, resp.Status)
 		case next.Scheme != "http" && next.Scheme != "https":
-			return nil, u, badRedirect("HEAD %s: %w to %s: only http and https are followed", u.Redacted(), errBadRedirect, next.Redacted())
+			return nil, u, badRedirect("HEAD %s: %w to %s: only http and https are followed", source.DisplayURL(u), errBadRedirect, source.DisplayURL(next))
 		case hop == maxRedirects:
 			return nil, u, badRedirect("HEAD %s: %w: stopped after %d redirects", target, errBadRedirect, maxRedirects)
 		}
@@ -188,7 +188,7 @@ func (c *HTTPChecker) head(ctx context.Context, target *url.URL) (*http.Response
 	}
 	req.Header.Set("Accept-Encoding", "identity")
 	if err := c.hosts.bucket(target).wait(ctx, c.clock); err != nil {
-		err = fmt.Errorf("HEAD %s: %w", target.Redacted(), err)
+		err = fmt.Errorf("HEAD %s: %w", source.DisplayURL(target), err)
 		if errors.Is(err, ErrHostStopped) {
 			err = &causeError{cause: "host " + target.Host + " stopped responding", err: err}
 		}
@@ -200,7 +200,7 @@ func (c *HTTPChecker) head(ctx context.Context, target *url.URL) (*http.Response
 	}
 	resp, err := client.Do(req) // the error names the method and URL
 	if err != nil {
-		return nil, err
+		return nil, source.CleanError(err)
 	}
 	// A HEAD response has no body, but closing it (after draining any stray
 	// bytes) lets the connection be reused.
@@ -236,7 +236,7 @@ func statusError(resp *http.Response) error {
 	return &causeError{
 		// Our own text for the code: the server's could differ per answer.
 		cause: strings.TrimSpace(fmt.Sprintf("%d %s", resp.StatusCode, http.StatusText(resp.StatusCode))),
-		err:   fmt.Errorf("HEAD %s: unexpected status %s", resp.Request.URL.Redacted(), resp.Status),
+		err:   fmt.Errorf("HEAD %s: unexpected status %s", source.DisplayURL(resp.Request.URL), resp.Status),
 	}
 }
 
