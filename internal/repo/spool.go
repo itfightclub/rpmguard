@@ -25,6 +25,12 @@ type SpooledFile struct {
 // Read reads the verified bytes.
 func (s *SpooledFile) Read(p []byte) (int, error) { return s.f.Read(p) }
 
+// rewind goes back to the start, to read the file again.
+func (s *SpooledFile) rewind() error {
+	_, err := s.f.Seek(0, io.SeekStart)
+	return err
+}
+
 // Size is the number of bytes in the file.
 func (s *SpooledFile) Size() int64 { return s.size }
 
