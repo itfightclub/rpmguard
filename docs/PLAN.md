@@ -190,6 +190,8 @@ pinned by SHA. Go version comes from `go.mod`.
 
 ## Later milestones (not v0.1)
 
+v0.1.0 was released on 2026-12-15. None of these has been started, and the author chooses the next one.
+
 Staleness by metadata age (`-max-age`), to be discussed first so rpmguard stays focused on one job. Prometheus
 metrics (`-metrics` text exposition, or a `serve` mode), scheduled checks around `dnf reposync`, an RPM
 package (spec file), a container image (both must ship a third-party licence notices file, ADR 0002), a GitHub Action, package checksum verification (download mode),

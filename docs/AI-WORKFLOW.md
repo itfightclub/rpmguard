@@ -465,3 +465,6 @@ main ones and proposed a fix or a documented gap for each, and the author agreed
 
 **Author decided:** download and verify the small files, so a damaged one is found; add a `-version` flag. Tagging v0.1
 is left to the author.
+
+**Released:** the author tagged v0.1.0 (`e1bd407`) on 2026-12-15, after CI and the mirror workflow passed on GitHub.
+Claude then installed the public version and ran it against AlmaLinux 9.
